@@ -3,19 +3,19 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-
   "scripts": {
-    "dev":        "vite",
-    "build":      "vite build",
+    "dev": "vite",
+    "build": "vite build",
     "build:wasm": "cd luxlab-engine && wasm-pack build --target web --out-dir ../src/wasm --release",
     "build:full": "npm run build:wasm && npm run build",
-    "preview":    "vite preview",
-    "lint":       "eslint src/"
+    "preview": "vite preview",
+    "lint": "eslint src/"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.5.0",
     "@tailwindcss/vite": "^4.2.2",
+    "@vercel/analytics": "^2.0.1",
     "framer-motion": "^12.38.0",
     "i18next": "^26.0.4",
     "jspdf": "^4.2.1",

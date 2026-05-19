@@ -4,6 +4,7 @@ import SimCanvas from './ui/components/canvas/SimCanvas'
 import PropsPanel from './ui/components/panels/PropsPanel'
 import { useAppStore } from './store/useAppStore'
 import { useSimStore } from './store/useSimStore'
+import { Analytics } from "@vercel/analytics/next"
 
 export default function App() {
   const { sidebarOpen, propsPanelOpen } = useAppStore()
@@ -25,6 +26,7 @@ export default function App() {
       </div>
 
       <StatusBar />
+      <Analytics />
     </div>
   )
 }

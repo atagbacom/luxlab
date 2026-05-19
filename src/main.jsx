@@ -12,6 +12,7 @@ import {
 import { useSimStore }          from './store/useSimStore'
 import { useAppStore }          from './store/useAppStore'
 
+
 async function bootstrap() {
   console.log('[Bootstrap] Démarrage...')
 

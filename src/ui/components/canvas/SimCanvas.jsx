@@ -179,6 +179,7 @@ useEffect(() => {
     dragging.current  = id
     dragOffset.current = {
       x: e.clientX - comp.x * zoom - pan.x,
+      
       y: e.clientY - comp.y * zoom - pan.y,
     }
   }, [zoom, pan, setSelected])
@@ -233,6 +234,7 @@ const handleTouchStart = useCallback((e) => {
     setSelected(id)
     dragOffset.current = {
       x: touch.clientX - comp.x * zoom.x - pan.x,
+      
       y: touch.clientY - comp.y * zoom.y - pan.y,
     }
   }
@@ -399,6 +401,7 @@ function CompNode({ comp, def, selected, onMouseDown }) {
   const isScreen = render.shape === 'screen'
   const isMirror = render.shape === 'mirror'
   const isFilter = render.shape === 'filter'
+  const scale = useAppStore(state => state.scale)
 
   const ry       = (comp.params?.diameter || 40) / scale / 2   // lentille
   const screenH  = (comp.params?.height   || 80) / scale / 2   // écran

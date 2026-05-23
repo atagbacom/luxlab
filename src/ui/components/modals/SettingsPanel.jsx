@@ -12,9 +12,11 @@ const SECTIONS = [
 
 export default function SettingsPanel({ onClose }) {
   const [section, setSection] = useState('simulation')
-  const {
+
+    const {
     fidelity, setFidelity,
     renderSettings, setRenderSettings,
+    scale, setScale,              // ← ajouter
     sidebarOpen, propsPanelOpen, resultsPanelOpen,
     toggleSidebar, togglePropsPanel, toggleResultsPanel,
   } = useAppStore()
@@ -69,6 +71,33 @@ export default function SettingsPanel({ onClose }) {
             {/* ── SIMULATION ── */}
             {section === 'simulation' && (
               <div>
+                    <SectionTitle style={{ marginTop:16 }}>Échelle physique</SectionTitle>
+    <SectionDesc>
+      Définit combien de pixels représentent 1mm à zoom=1.
+      Compact = objets petits et serrés. Étalé = objets grands et espacés.
+    </SectionDesc>
+    <div style={{ marginBottom:16 }}>
+      <div style={{
+        display:'flex', justifyContent:'space-between',
+        fontSize:10, color:'var(--lb-muted)', marginBottom:4,
+      }}>
+        <span>Échelle</span>
+        <span style={{ fontFamily:'var(--font-mono)', color:'var(--lb-text)' }}>
+          1mm = {(1/scale).toFixed(1)}px
+        </span>
+      </div>
+      <input type="range"
+        min={0.2} max={3} step={0.1}
+        value={1/scale}
+        onChange={e => setScale(1/parseFloat(e.target.value))}
+        style={{ width:'100%', accentColor:'var(--lb-text)' }}
+      />
+      <div style={{ display:'flex', justifyContent:'space-between',
+        fontSize:9, color:'var(--lb-hint)', marginTop:2 }}>
+        <span>Compact (1mm=0.3px)</span>
+        <span>Étalé (1mm=5px)</span>
+      </div>
+    </div>
                 <SectionTitle>Niveau de fidélité</SectionTitle>
                 <SectionDesc>
                   Contrôle la précision des calculs physiques.
@@ -527,3 +556,4 @@ const closeBtnStyle = {
   cursor:     'pointer',
   padding:    4,
 }
+

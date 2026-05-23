@@ -152,7 +152,7 @@ plugin.addEngine({
     // Calculer la transmittance pour une longueur d'onde
     const getT = (wl) => {
       const sigma = bw / 2.355
-      const gauss = Math.exp(-(wl - center) ** 2 / (2 * sigma * sigma))
+      const gauss = Math.exp(-(((wl - center) ** 2) / (2 * sigma * sigma)))
       switch (filterType) {
         case 'bandpass':  return tMax * gauss
         case 'bandstop':  return tMax * (1 - gauss)

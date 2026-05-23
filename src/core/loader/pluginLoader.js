@@ -11,6 +11,7 @@ const OFFICIAL_PLUGINS = [
   () => import('../../plugins/@luxlab/quantum/index.js'),
   () => import('../../plugins/@luxlab/nuclear/index.js'),
   () => import('../../plugins/@luxlab/spectroscopy/index.js'),
+  () => import('../../plugins/@luxlab/em/index.js'), 
 ]
 /**
  * Charge tous les plugins officiels activés.

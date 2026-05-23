@@ -33,6 +33,7 @@ export default function SimCanvas() {
     zoom, setZoom, pan, setPan,
     selectedId, setSelected,
     fidelity, renderSettings,
+    scale = 1.0,
   } = useAppStore()
 
   const { users, updateCursor, isConnected } = useCollab()
@@ -115,7 +116,13 @@ useEffect(() => {
       return
     }
 
-    const opts = buildOptions(fidelity)
+    const opts = {
+      ...buildOptions(fidelity),
+      canvasWidth:  size.w,
+      canvasHeight: size.h,
+      pan,
+      zoom,
+    }
 
     try {
       let merged = {
@@ -207,6 +214,73 @@ useEffect(() => {
     }
   }, [selectedId, setSelected])
 
+const handleTouchStart = useCallback((e) => {
+  // Sélectionner un composant existant au touch
+  // (le drag de sidebar est géré par onTouchEnd)
+  if (window._luxlabTouchDrag) return  // drag depuis sidebar en cours
+
+  const touch = e.touches[0]
+  const svgEl = document.elementFromPoint(touch.clientX, touch.clientY)
+  const g     = svgEl?.closest('[data-comp-id]')
+
+  if (g) {
+    e.preventDefault()
+    const id   = g.dataset.compId
+    const comp = useSimStore.getState().components.find(c => c.id === id)
+    if (!comp) return
+
+    dragging.current  = id
+    setSelected(id)
+    dragOffset.current = {
+      x: touch.clientX - comp.x * zoom.x - pan.x,
+      y: touch.clientY - comp.y * zoom.y - pan.y,
+    }
+  }
+}, [zoom, pan, setSelected])
+
+const handleTouchMove = useCallback((e) => {
+  e.preventDefault()
+  const touch = e.touches[0]
+
+  if (dragging.current) {
+    updateComponent(dragging.current, {
+      x: Math.round((touch.clientX - dragOffset.current.x - pan.x) / zoom.x),
+      y: Math.round((touch.clientY - dragOffset.current.y - pan.y) / zoom.y),
+    })
+    return
+  }
+
+  // Cursor collab
+  if (isConnected) {
+    const rect = containerRef.current?.getBoundingClientRect()
+    if (rect) updateCursor(touch.clientX - rect.left, touch.clientY - rect.top)
+  }
+}, [zoom, pan, updateComponent, isConnected, updateCursor])
+
+const handleTouchEnd = useCallback((e) => {
+  // Drop depuis sidebar
+  if (window._luxlabTouchDrag) {
+    const comp  = window._luxlabTouchDrag
+    window._luxlabTouchDrag = null
+
+    const touch = e.changedTouches[0]
+    const rect  = containerRef.current?.getBoundingClientRect()
+    if (!rect) return
+
+    // Vérifier que le drop est sur le canvas
+    if (
+      touch.clientX >= rect.left && touch.clientX <= rect.right &&
+      touch.clientY >= rect.top  && touch.clientY <= rect.bottom
+    ) {
+      const x = (touch.clientX - rect.left - pan.x) / zoom.x
+      const y = (touch.clientY - rect.top  - pan.y) / zoom.y
+      addComponent(comp, x, y)
+    }
+  }
+
+  dragging.current = null
+}, [zoom, pan, addComponent])
+
   return (
     <div
       ref={containerRef}
@@ -217,6 +291,9 @@ useEffect(() => {
       onMouseUp={handleMouseUp}
       onWheel={handleWheel}
       onKeyDown={handleKeyDown}
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       onClick={() => setSelected(null)}
       style={{
         flex:       1,
@@ -224,6 +301,7 @@ useEffect(() => {
         overflow:   'hidden',
         background: 'var(--lb-bg)',
         outline:    'none',
+        touchAction:'none',
       }}
     >
       {/* Grille */}
@@ -252,6 +330,7 @@ useEffect(() => {
             if (!def) return null
             return (
               <CompNode
+                data-comp-id={comp.id}
                 key={comp.id}
                 comp={comp}
                 def={def}
@@ -321,8 +400,11 @@ function CompNode({ comp, def, selected, onMouseDown }) {
   const isMirror = render.shape === 'mirror'
   const isFilter = render.shape === 'filter'
 
-  const ry       = render.height ? render.height / 2 : 36
-  const screenH  = render.height ? render.height / 2 : 45
+  const ry       = (comp.params?.diameter || 40) / scale / 2   // lentille
+  const screenH  = (comp.params?.height   || 80) / scale / 2   // écran
+  const bw       = (comp.params?.width    || 10) / scale / 2   // blocker
+  const bh       = (comp.params?.height   || 60) / scale / 2
+  const br       = (comp.params?.radius   || 30) / scale
 
   return (
     <g
@@ -330,6 +412,7 @@ function CompNode({ comp, def, selected, onMouseDown }) {
       style={{ cursor:'grab', userSelect:'none' }}
       onMouseDown={onMouseDown}
       onClick={e => e.stopPropagation()}
+      data-comp-id={comp.id}
     >
       {selected && (
         <rect

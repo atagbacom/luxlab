@@ -53,6 +53,10 @@ export const useAppStore = create((set, get) => ({
     debouncedSavePrefs({ ...s, ...next })
     return next
   }),
+    // Échelle physique : 1 unité = 1mm dans l'espace monde à zoom=1
+  // À zoom=1, 1 pixel canvas = 1mm
+  scale: 1.0,           // mm/px (modifiable dans Settings)
+  setScale: (s) => set({ scale: Math.max(0.1, Math.min(10, s)) }),
 
   collabOpen:   false,
   toggleCollab: () => set(s => ({ collabOpen: !s.collabOpen })),

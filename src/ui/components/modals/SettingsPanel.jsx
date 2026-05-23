@@ -120,6 +120,9 @@ export default function SettingsPanel({ onClose }) {
                   ) : null
                 )}
               </div>
+              
+
+
             )}
 
             {/* ── RENDU ── */}

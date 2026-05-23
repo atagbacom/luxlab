@@ -351,6 +351,54 @@ plugin.addComponent({
   render: () => ({ shape: 'rect', color: '#2c3e50' }),
 })
 
+plugin.addComponent({
+  type:     'dichroic-mirror',
+  label:    'Miroir dichroïque',
+  icon:     '◈',
+  moduleId: '@luxlab/geo-optics',
+  category: 'Éléments optiques',
+  defaultParams: {
+    cutoffWL:   550,
+    mode:       'reflects-below',
+    angle:      45,
+    sharpness:  20,
+  },
+  paramsDef: [
+    {
+      key:'cutoffWL', label:'λ de coupure (nm)',
+      type:'range', min:400, max:700, step:5,
+    },
+    {
+      key:'mode', label:'Comportement',
+      type:'select',
+      options:[
+        'reflects-below',
+        'reflects-above',
+        'reflects-band',
+        'transmits-band',
+      ],
+    },
+    {
+      key:'angle', label:'Angle (°)',
+      type:'range', min:0, max:90, step:1,
+    },
+    {
+      key:'sharpness', label:'Netteté du filtre',
+      type:'range', min:5, max:100, step:5,
+    },
+  ],
+  simulate: (params, ctx) => ({
+    type:'dichroic-mirror', position:ctx?.position,
+    cutoffWL: params.cutoffWL, mode: params.mode,
+    angle: params.angle,
+  }),
+  render: (props) => {
+    // Couleur selon le mode
+    const cutoff = props?.params?.cutoffWL || 550
+    const col    = wavelengthToCSSFast(cutoff)
+    return { shape:'mirror', color: col, icon:'◈' }
+  },
+})
 // ─── Moteur physique ──────────────────────────────────────────────
 plugin.addEngine({
   id:   '@luxlab/geo-optics/engine',
@@ -382,19 +430,21 @@ renderResult: (ctx2d, result, options) => {
   }
 
   for (const ray of result.rays) {
-    const color = rs.cie
-      ? wavelengthToCSS(ray.wl)        // CIE XYZ (précis)
-      : wavelengthToCSSFast(ray.wl)    // Approximation (rapide)
-
+    const color     = rs.cie
+      ? wavelengthToCSS(ray.wl)
+      : wavelengthToCSSFast(ray.wl)
     const intensity = ray.intensity ?? 1.0
 
     ctx2d.strokeStyle = color
-    ctx2d.lineWidth   = 1.3
+    ctx2d.lineWidth   = ray.secondary ? 0.8 : 1.3   // plus fin pour le réfléchi
     ctx2d.globalAlpha = Math.min(0.9, 0.3 + intensity * 0.6)
 
-    if (rs.glow) {
+    // Pointillés pour les rayons réfléchis secondaires
+    if (ray.secondary) ctx2d.setLineDash([4, 3])
+
+    if (rs.glow && !ray.secondary) {
       ctx2d.shadowColor = color
-      ctx2d.shadowBlur  = options?.renderSettings?.glowBlur ?? 4
+      ctx2d.shadowBlur  = rs.glowBlur ?? 4
     }
 
     ctx2d.beginPath()
@@ -402,10 +452,11 @@ renderResult: (ctx2d, result, options) => {
       i === 0 ? ctx2d.moveTo(pt.x, pt.y) : ctx2d.lineTo(pt.x, pt.y)
     )
     ctx2d.stroke()
+    ctx2d.setLineDash([])
+    ctx2d.shadowBlur  = 0
+    ctx2d.globalAlpha = 1
   }
 
-  ctx2d.shadowBlur  = 0
-  ctx2d.globalAlpha = 1
 
   // Points d'intersection
   const colors = {
@@ -609,10 +660,26 @@ plugin.onLoad(() => {
 // ─── Moteur JS pur (fallback avant WASM) ─────────────────────────
 
 function runGeoJS(components, options = {}) {
+  const secondaryRays = []
   const result  = { rays:[], intersections:[], images:[], durationMs:0 }
   const t0      = performance.now()
   const source  = components.find(c => c.type === 'source')
+  const scale = options.scale || 1.0  // passé depuis SimCanvas
+  const diamPx = (obs.params?.diameter || 40) / scale
   if (!source)  return result
+  if (Math.abs(y - obs.y) > diamPx / 2) {
+    // Hors du diamètre physique → passe sans réfraction
+  } else {
+    // Dans l'ouverture → réfracter
+    if (Math.abs(fc) > 1e-10) angle -= (y - obs.y) / fc
+    result.intersections.push({ x, y, type:'refraction' })
+  }
+  // Écran — hauteur en mm → pixels
+  const hPx = (obs.params?.height || 80) / scale
+  if (Math.abs(y - obs.y) <= hPx / 2) {
+    alive = false
+    result.intersections.push({ x, y, type:'detection' })
+  }
 
   const p          = source.params || {}
   const wl         = p.wavelength    || 550
@@ -620,6 +687,10 @@ function runGeoJS(components, options = {}) {
   const sourceType = p.sourceType    || 'parallel'
   const numRays    = options.numRays || 7
   const maxX       = options.rayLength || 1200
+    // Blocker — dimensions en mm → pixels
+  const wPx = (obs.params?.width  || 10) / scale
+  const hPx = (obs.params?.height || 60) / scale
+  const rPx = (obs.params?.radius || 30) / scale
 
   const obstacles = components
     .filter(c => ['lens','mirror','prism','screen','blocker','filter'].includes(c.type))
@@ -655,15 +726,34 @@ function runGeoJS(components, options = {}) {
           const n    = refractiveIndex(mat, rayWL)
           const nRef = refractiveIndex(mat, 550)
           const fc   = Math.abs(f) > 1e-10
-            ? f * (nRef - 1) / Math.max(n - 1, 1e-10)
+            ? f * (nRef-1) / Math.max(n-1, 1e-10)
             : f
 
-          // Vignettage : hors diamètre → continue sans réfraction
           if (Math.abs(y - obs.y) > diam * 0.5) {
-            // Pas d'intersection — le rayon passe à côté
+            // Passe à côté — pas d'interaction
           } else {
+            // Coefficients de Fresnel (approximation normale)
+            const cosTheta = Math.cos(Math.abs(angle))
+            const rs = ((1 - n*cosTheta) / (1 + n*cosTheta)) ** 2
+            const rp = ((n - cosTheta)   / (n + cosTheta))   ** 2
+            const R  = (rs + rp) / 2   // réflectance (0..1)
+            const T  = 1 - R           // transmittance
+
+            // Rayon transmis (réfracté) — continue avec l'intensité T
             if (Math.abs(fc) > 1e-10) angle -= (y - obs.y) / fc
+            rayI = rayI * T
             result.intersections.push({ x, y, type:'refraction' })
+
+            // Rayon réfléchi secondaire — si intensité significative
+            if (R > 0.01 && rayI * R > 0.05) {
+              secondaryRays.push({
+                ox:        x,
+                oy:        y,
+                angle:     -angle,   // réflexion spéculaire
+                wl:        rayWL,
+                intensity: rayI * R,
+              })
+            }
           }
           break
         }
@@ -739,15 +829,131 @@ function runGeoJS(components, options = {}) {
           }
           break
         }
+        case 'dichroic-mirror': {
+          const cutoff    = obs.params?.cutoffWL  || 550
+          const mode      = obs.params?.mode      || 'reflects-below'
+          const sharpness = obs.params?.sharpness || 20
+          const mirrorAngle = (obs.params?.angle  || 45) * Math.PI / 180
+
+          // Calcul de la transmittance selon la longueur d'onde
+          // Transition sigmoïde autour de la longueur d'onde de coupure
+          const sigmoid = (wl, cutoff, sharp) => {
+            return 1 / (1 + Math.exp(-(wl - cutoff) / (sharp/4)))
+          }
+
+          let T, R  // transmittance et réflectance
+
+          switch (mode) {
+            case 'reflects-below':
+              // Réfléchit les λ < cutoff, transmet les λ > cutoff
+              T = sigmoid(rayWL, cutoff, sharpness)
+              R = 1 - T
+              break
+            case 'reflects-above':
+              // Réfléchit les λ > cutoff, transmet les λ < cutoff
+              T = 1 - sigmoid(rayWL, cutoff, sharpness)
+              R = 1 - T
+              break
+            case 'reflects-band': {
+              // Réfléchit une bande autour de cutoff
+              const dist = Math.abs(rayWL - cutoff)
+              R = Math.exp(-dist*dist / (2*sharpness*sharpness))
+              T = 1 - R
+              break
+            }
+            case 'transmits-band': {
+              const dist = Math.abs(rayWL - cutoff)
+              T = Math.exp(-dist*dist / (2*sharpness*sharpness))
+              R = 1 - T
+              break
+            }
+            default: T = 1; R = 0
+          }
+
+          if (R > 0.5) {
+            // Le rayon est principalement réfléchi
+            angle = 2 * mirrorAngle - angle
+            result.intersections.push({ x, y, type:'reflection' })
+            // Rayon transmis secondaire si T significatif
+            if (T > 0.05) {
+              secondaryRays.push({
+                ox: x, oy: y, angle: angle,
+                wl: rayWL, intensity: rayI * T,
+              })
+            }
+            rayI *= R
+          } else {
+            // Le rayon est principalement transmis
+            result.intersections.push({ x, y, type:'refraction' })
+            // Rayon réfléchi secondaire si R significatif
+            if (R > 0.05) {
+              secondaryRays.push({
+                ox: x, oy: y,
+                angle: 2 * mirrorAngle - angle,
+                wl: rayWL, intensity: rayI * R,
+              })
+            }
+            rayI *= T
+          }
+          break
+        }
       }
     }
+    for (const sec of secondaryRays) {
+      let sx    = sec.ox
+      let sy    = sec.oy
+      let sang  = sec.angle
+      const segs = [{ x: sx, y: sy }]
 
+      // Tracer le rayon réfléchi jusqu'au bord (sans interactions)
+      const endX = (options.canvasWidth || 1200)
+      const endY = sy + (endX - sx) * Math.tan(sang)
+      segs.push({ x: endX, y: endY })
+
+      result.rays.push({
+        segments:  segs,
+        wl:        sec.wl,
+        intensity: sec.intensity,
+        secondary: true,   // marqué pour un rendu légèrement différent
+      })
+    }
     // Terminer le rayon au bord visible (pas à l'infini)
     if (alive) {
-      // Calculer le point de sortie en utilisant maxX dynamique
-      const endX  = maxX
-      const endY  = y + (endX - x) * Math.tan(angle)
-      segments.push({ x: endX, y: endY })
+      // Bord droit du canvas en coordonnées monde
+      const canvasW = options.canvasWidth  || 1200
+      const canvasH = options.canvasHeight || 800
+      const z       = options.zoom         || { x:1, y:1 }
+      const p       = options.pan          || { x:0, y:0 }
+
+      // Coordonnées monde du bord droit visible
+      const worldRight  = (canvasW - p.x) / z.x
+      const worldTop    = (0      - p.y) / z.y
+      const worldBottom = (canvasH - p.y) / z.y
+
+      // Trouver l'intersection du rayon avec les bords
+      let endX = worldRight
+      let endY = y + (worldRight - x) * Math.tan(angle)
+
+      // Vérifier si le rayon sort par le haut ou le bas avant le bord droit
+      if (endY < worldTop) {
+        endY = worldTop
+        endX = Math.abs(Math.tan(angle)) > 1e-10
+          ? x + (worldTop - y) / Math.tan(angle)
+          : x
+      } else if (endY > worldBottom) {
+        endY = worldBottom
+        endX = Math.abs(Math.tan(angle)) > 1e-10
+          ? x + (worldBottom - y) / Math.tan(angle)
+          : x
+      }
+
+      // S'assurer qu'on ne dépasse pas les bords
+      endX = Math.min(endX, worldRight)
+      endX = Math.max(endX, (0 - p.x) / z.x)
+
+      if (endX > x) {
+        segments.push({ x: endX, y: endY })
+      }
     }
 
     result.rays.push({ segments, wl: rayWL, intensity: rayI })

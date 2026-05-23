@@ -152,51 +152,57 @@ export default function Sidebar() {
 function CompItem({ comp, color, onDragStart }) {
   const [hover, setHover] = useState(false)
 
+  // Touch : stocker le composant en cours de drag dans window
+  const handleTouchStart = (e) => {
+    e.preventDefault()
+    window._luxlabTouchDrag = comp
+    // Feedback visuel
+    e.currentTarget.style.opacity = '0.6'
+  }
+
+  const handleTouchEnd = (e) => {
+    e.currentTarget.style.opacity = '1'
+    // Le drop est géré dans SimCanvas via onTouchEnd
+  }
+
   return (
     <div
       draggable
       onDragStart={e => onDragStart(e, comp)}
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
         display:      'flex',
         alignItems:   'center',
         gap:          8,
-        padding:      '5px 8px',
+        padding:      '6px 8px',
         borderRadius: 'var(--radius-md)',
         cursor:       'grab',
         background:   hover ? 'var(--lb-bg)' : 'transparent',
         border:       `1px solid ${hover ? 'var(--lb-border)' : 'transparent'}`,
         marginBottom: 2,
         transition:   'all .1s',
+        touchAction:  'none',  // empêche le scroll lors du drag
       }}
     >
       <div style={{
-        width:        18,
-        height:       18,
-        borderRadius: 3,
-        background:   `${color}18`,
-        border:       `1px solid ${color}44`,
-        display:      'flex',
-        alignItems:   'center',
-        justifyContent: 'center',
-        fontSize:     10,
-        color:        color,
-        flexShrink:   0,
+        width:18, height:18, borderRadius:3,
+        background:`${color}18`,
+        border:`1px solid ${color}44`,
+        display:'flex', alignItems:'center', justifyContent:'center',
+        fontSize:10, color, flexShrink:0,
       }}>
         {comp.icon}
       </div>
-      <span style={{
-        fontSize:  11,
-        color:     hover ? 'var(--lb-text)' : '#555',
-        fontFamily:'var(--font-ui)',
-      }}>
+      <span style={{ fontSize:11, color: hover?'var(--lb-text)':'#555',
+        fontFamily:'var(--font-ui)' }}>
         {comp.label}
       </span>
     </div>
   )
 }
-
 const sidebarStyle = {
   width:        200,
   background:   'var(--lb-surface)',

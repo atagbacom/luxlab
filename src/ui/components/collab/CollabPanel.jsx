@@ -1,13 +1,29 @@
-import { useState, useEffect }  from 'react'
-import { useCollab }             from '../../../collaboration/useCollab'
+/**
+ * src/ui/components/collab/CollabPanel.jsx
+ *
+ * Panneau de collaboration LAN
+ * Mis à jour pour utiliser y-websocket au lieu de y-webrtc
+ */
+
+import { useState, useEffect } from 'react'
+import { useCollab }            from '../../../collaboration/useCollab'
+import {
+  getSignalingURL,
+  setSignalingURL,
+} from '../../../collaboration/collabSession'
 
 export default function CollabPanel({ onClose }) {
-  const [tab,     setTab]     = useState('session')
-  const [name,    setName]    = useState('')
-  const [room,    setRoom]    = useState('')
-  const [messages,setMessages]= useState([
-    { from:'Système', color:'#7f8c8d',
-      text:'Bienvenue dans la collaboration LuxLab.', time:'--:--' },
+  const [tab,      setTab]      = useState('session')
+  const [name,     setName]     = useState('')
+  const [room,     setRoom]     = useState('')
+  const [serverURL,setServerURL]= useState(getSignalingURL())
+  const [showServer,setShowServer]=useState(false)
+  const [messages, setMessages] = useState([
+    {
+      from:'Système', color:'#7f8c8d',
+      text:'Bienvenue. Lance le serveur LAN pour collaborer.',
+      time:'--:--',
+    },
   ])
   const [msg, setMsg] = useState('')
 
@@ -27,18 +43,19 @@ export default function CollabPanel({ onClose }) {
     offline:     'Hors ligne',
     connecting:  'Connexion...',
     connected:   'Connecté',
-    disconnected:'Déconnecté',
+    disconnected:'Serveur inaccessible',
   }
 
   const handleJoin = () => {
     if (!name.trim() || !room.trim()) return
-    join(room, name)
+    if (serverURL !== getSignalingURL()) setSignalingURL(serverURL)
+    join(room.trim(), name.trim())
   }
 
   const sendMessage = () => {
     if (!msg.trim()) return
     const time = new Date().toLocaleTimeString('fr-FR', {
-      hour:'2-digit', minute:'2-digit'
+      hour:'2-digit', minute:'2-digit',
     })
     setMessages(m => [...m, {
       from:  localUser?.name || name,
@@ -52,31 +69,21 @@ export default function CollabPanel({ onClose }) {
   return (
     <div style={panelStyle}>
 
-      {/* Header */}
+      {/* Header drag */}
       <div style={headerStyle}>
         <div style={{
-          width:        8,
-          height:       8,
-          borderRadius: '50%',
-          background:   statusColors[status],
-          flexShrink:   0,
+          width:8, height:8, borderRadius:'50%',
+          background: statusColors[status], flexShrink:0,
         }}/>
-        <span style={{
-          fontSize:  11,
-          fontWeight:600,
-          color:     'var(--lb-text)',
-          flex:      1,
-        }}>
-          Collaboration
+        <span style={{ fontSize:11, fontWeight:600,
+          color:'var(--lb-text)', flex:1 }}>
+          Collaboration LAN
         </span>
         {isConnected && (
           <span style={{
-            fontSize:   9,
-            padding:    '1px 6px',
-            borderRadius:3,
-            background: '#eafaf1',
-            color:      '#27ae60',
-            border:     '1px solid #a9dfbf',
+            fontSize:9, padding:'1px 6px', borderRadius:3,
+            background:'#eafaf1', color:'#27ae60',
+            border:'1px solid #a9dfbf',
           }}>
             {roomId}
           </span>
@@ -86,12 +93,13 @@ export default function CollabPanel({ onClose }) {
 
       {/* Tabs */}
       <div style={{ display:'flex', borderBottom:'1px solid var(--lb-border)' }}>
-        {['session','chat','partager'].map(t => (
+        {['session','chat','serveur'].map(t => (
           <button key={t} onClick={() => setTab(t)} style={{
-            flex:1, padding:'6px 2px', background:'transparent', border:'none',
+            flex:1, padding:'6px 2px',
+            background:'transparent', border:'none',
             borderBottom:`2px solid ${tab===t ? 'var(--lb-text)' : 'transparent'}`,
-            color:  tab===t ? 'var(--lb-text)' : 'var(--lb-muted)',
-            cursor: 'pointer', fontSize:9, fontFamily:'var(--font-ui)',
+            color: tab===t ? 'var(--lb-text)' : 'var(--lb-muted)',
+            cursor:'pointer', fontSize:9, fontFamily:'var(--font-ui)',
             textTransform:'capitalize',
           }}>
             {t}
@@ -106,34 +114,60 @@ export default function CollabPanel({ onClose }) {
           <div style={{ padding:12 }}>
             {!isConnected ? (
               <>
+                {/* Statut du serveur */}
+                <div style={{
+                  padding:'8px 10px', borderRadius:6, marginBottom:12,
+                  background: status==='disconnected'
+                    ? '#fef2f2' : 'var(--lb-bg)',
+                  border: `1px solid ${status==='disconnected'
+                    ? '#fecaca' : 'var(--lb-border)'}`,
+                  fontSize:9,
+                  color: status==='disconnected' ? '#dc2626' : 'var(--lb-muted)',
+                }}>
+                  {status === 'disconnected'
+                    ? `✗ Serveur inaccessible (${serverURL})`
+                    : status === 'connecting'
+                    ? `⟳ Connexion à ${serverURL}...`
+                    : `Serveur : ${serverURL}`}
+                  <button
+                    onClick={() => setTab('serveur')}
+                    style={{
+                      marginLeft:6, background:'transparent',
+                      border:'none', color:'#3498db',
+                      cursor:'pointer', fontSize:9, padding:0,
+                      fontFamily:'var(--font-ui)',
+                    }}
+                  >
+                    Configurer →
+                  </button>
+                </div>
+
                 <div style={{
                   fontSize:10, color:'var(--lb-muted)',
                   marginBottom:12, lineHeight:1.6,
                 }}>
-                  Rejoins une salle pour collaborer en temps réel.
-                  Fonctionne sur réseau local sans internet.
+                  Rejoins une salle pour collaborer en temps réel
+                  sur le même réseau local.
                 </div>
-                <Field
-                  label="Ton nom"
-                  value={name}
-                  onChange={setName}
-                  placeholder="Prénom Nom"
-                />
-                <Field
-                  label="ID de la salle"
-                  value={room}
-                  onChange={setRoom}
-                  placeholder="tp-optique-2025"
-                  onEnter={handleJoin}
-                />
+
+                <Field label="Ton nom" value={name}
+                  onChange={setName} placeholder="Prénom Nom"/>
+                <Field label="ID de la salle" value={room}
+                  onChange={setRoom} placeholder="tp-optique-2025"
+                  onEnter={handleJoin}/>
+
                 <button
                   onClick={handleJoin}
                   disabled={!name.trim() || !room.trim()}
-                  style={primaryBtnStyle}
+                  style={{
+                    ...primaryBtnStyle,
+                    opacity: (!name.trim() || !room.trim()) ? 0.5 : 1,
+                  }}
                 >
                   Rejoindre / Créer la salle
                 </button>
 
+                {/* Infos */}
                 <div style={{
                   marginTop:12, padding:10,
                   background:'var(--lb-bg)',
@@ -141,10 +175,10 @@ export default function CollabPanel({ onClose }) {
                   borderRadius:6, fontSize:9,
                   color:'var(--lb-muted)', lineHeight:1.8,
                 }}>
-                  ✓ Connexion P2P directe (WebRTC)<br/>
-                  ✓ Fonctionne en LAN sans internet<br/>
-                  ✓ Sync automatique hors ligne<br/>
-                  ✓ Chiffrement entre pairs
+                  ✓ WebSocket local (réseau LAN)<br/>
+                  ✓ Fonctionne sans internet<br/>
+                  ✓ Sync en temps réel<br/>
+                  ✓ Curseurs nommés des participants
                 </div>
               </>
             ) : (
@@ -161,15 +195,13 @@ export default function CollabPanel({ onClose }) {
                   </button>
                 </div>
 
-                {/* Toi */}
                 <UserRow
-                  name={`${localUser?.name} (moi)`}
+                  name={`${localUser?.name || name} (moi)`}
                   color={localUser?.color}
-                  role="Propriétaire"
+                  role="Hôte"
                   status="actif"
                 />
 
-                {/* Autres */}
                 {users.map(u => (
                   <UserRow
                     key={u.clientId}
@@ -179,6 +211,16 @@ export default function CollabPanel({ onClose }) {
                     status={u.cursor ? 'actif' : 'inactif'}
                   />
                 ))}
+
+                {users.length === 0 && (
+                  <div style={{
+                    padding:12, textAlign:'center',
+                    fontSize:9, color:'var(--lb-hint)',
+                  }}>
+                    En attente d'autres participants...
+                    <br/>Partage l'ID de salle : <strong>{roomId}</strong>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -186,7 +228,7 @@ export default function CollabPanel({ onClose }) {
 
         {/* ── CHAT ── */}
         {tab === 'chat' && (
-          <div style={{ display:'flex', flexDirection:'column', height:280 }}>
+          <div style={{ display:'flex', flexDirection:'column', height:300 }}>
             <div style={{ flex:1, overflowY:'auto', padding:10 }}>
               {messages.map((m, i) => (
                 <div key={i} style={{ marginBottom:8 }}>
@@ -201,14 +243,15 @@ export default function CollabPanel({ onClose }) {
                       justifyContent:'center',
                       fontSize:7, color:'#fff', fontWeight:700,
                     }}>
-                      {m.from[0]}
+                      {m.from?.[0]?.toUpperCase()}
                     </div>
-                    <span style={{ fontSize:9, color:m.color, fontWeight:600 }}>
+                    <span style={{
+                      fontSize:9, color:m.color, fontWeight:600,
+                    }}>
                       {m.from}
                     </span>
                     <span style={{
-                      fontSize:8, color:'var(--lb-hint)',
-                      marginLeft:'auto',
+                      fontSize:8, color:'var(--lb-hint)', marginLeft:'auto',
                     }}>
                       {m.time}
                     </span>
@@ -234,15 +277,18 @@ export default function CollabPanel({ onClose }) {
                 value={msg}
                 onChange={e => setMsg(e.target.value)}
                 onKeyDown={e => e.key==='Enter' && sendMessage()}
-                placeholder="Message..."
-                style={inputStyle}
+                placeholder={isConnected ? 'Message...' : 'Rejoins une salle d\'abord'}
+                disabled={!isConnected}
+                style={{ ...inputStyle, flex:1 }}
               />
               <button
                 onClick={sendMessage}
+                disabled={!isConnected}
                 style={{
                   padding:'5px 8px', borderRadius:4,
                   background:'var(--lb-text)', border:'none',
                   color:'#fff', cursor:'pointer', fontSize:12,
+                  opacity: isConnected ? 1 : 0.4,
                 }}
               >
                 ↑
@@ -251,68 +297,95 @@ export default function CollabPanel({ onClose }) {
           </div>
         )}
 
-        {/* ── PARTAGER ── */}
-        {tab === 'partager' && (
+        {/* ── SERVEUR ── */}
+        {tab === 'serveur' && (
           <div style={{ padding:12 }}>
-            <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:6 }}>
-              LIEN DE SALLE
-            </div>
             <div style={{
-              background:'var(--lb-bg)',
-              border:'1px solid var(--lb-border)',
-              borderRadius:4, padding:'6px 8px',
-              fontSize:9, color:'var(--lb-muted)',
-              wordBreak:'break-all', marginBottom:8,
-              fontFamily:'var(--font-mono)',
+              fontSize:10, fontWeight:600,
+              color:'var(--lb-text)', marginBottom:8,
             }}>
-              luxlab://join/{roomId || 'ma-salle'}
+              Configuration du serveur LAN
             </div>
+
+            <div style={{
+              fontSize:9, color:'var(--lb-muted)',
+              lineHeight:1.7, marginBottom:12,
+            }}>
+              LuxLab nécessite un serveur de signaling
+              sur le réseau local pour synchroniser les sessions.
+            </div>
+
+            <Field
+              label="URL du serveur WebSocket"
+              value={serverURL}
+              onChange={setServerURL}
+              placeholder="ws://192.168.1.42:1234"
+              onEnter={() => {
+                setSignalingURL(serverURL)
+                setTab('session')
+              }}
+            />
+
             <button
-              onClick={() =>
-                navigator.clipboard?.writeText(
-                  `luxlab://join/${roomId || 'ma-salle'}`
-                )
-              }
-              style={secondaryBtnStyle}
+              onClick={() => {
+                setSignalingURL(serverURL)
+                setTab('session')
+              }}
+              style={primaryBtnStyle}
             >
-              Copier le lien
+              Enregistrer et retourner
             </button>
 
-            <div style={{ marginTop:12 }}>
-              <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:6 }}>
-                QR CODE (réseau local)
-              </div>
-              <QRCode value={roomId || 'ma-salle'}/>
+            {/* Instructions serveur */}
+            <div style={{
+              marginTop:14,
+              padding:'10px 12px',
+              background:'var(--lb-bg)',
+              border:'1px solid var(--lb-border)',
+              borderRadius:6,
+            }}>
               <div style={{
-                fontSize:9, color:'var(--lb-hint)',
-                textAlign:'center', marginTop:6,
+                fontSize:9, fontWeight:600,
+                color:'var(--lb-text)', marginBottom:8,
               }}>
-                Scanne depuis un autre appareil sur le même réseau
+                Lancer le serveur
               </div>
-            </div>
 
-            <div style={{ marginTop:14 }}>
-              <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:8 }}>
-                DROITS D'ACCÈS
+              <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:6 }}>
+                Option A — Sans installation (npx) :
               </div>
-              {[
-                ['Éditeur complet', 'Peut modifier tous les composants'],
-                ['Lecture seule',   'Observe en temps réel'],
-                ['TP restreint',    'Accès limité aux étapes de l\'expérience'],
-              ].map(([r, d]) => (
-                <div key={r} style={{
-                  display:'flex', gap:8, padding:'5px 0',
-                  borderBottom:'1px solid var(--lb-border)',
-                  fontSize:10,
-                }}>
-                  <input type="radio" name="role"
-                    style={{ accentColor:'var(--lb-text)', marginTop:2 }}/>
-                  <div>
-                    <div style={{ color:'var(--lb-text)' }}>{r}</div>
-                    <div style={{ color:'var(--lb-hint)', fontSize:9 }}>{d}</div>
-                  </div>
-                </div>
-              ))}
+              <pre style={{
+                background:'#1a1a2e', color:'#4ecca3',
+                padding:'6px 8px', borderRadius:4,
+                fontSize:8, fontFamily:'var(--font-mono)',
+                overflow:'auto', marginBottom:10,
+              }}>
+                npx y-websocket-server --port 1234
+              </pre>
+
+              <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:6 }}>
+                Option B — Serveur LuxLab inclus :
+              </div>
+              <pre style={{
+                background:'#1a1a2e', color:'#4ecca3',
+                padding:'6px 8px', borderRadius:4,
+                fontSize:8, fontFamily:'var(--font-mono)',
+                overflow:'auto', marginBottom:10,
+              }}>
+                node src/collaboration/server.js
+              </pre>
+
+              <div style={{ fontSize:9, color:'var(--lb-muted)', marginBottom:6 }}>
+                Trouver votre IP locale :
+              </div>
+              <pre style={{
+                background:'#1a1a2e', color:'#4ecca3',
+                padding:'6px 8px', borderRadius:4,
+                fontSize:8, fontFamily:'var(--font-mono)',
+                overflow:'auto',
+              }}>
+                {`Linux/Mac : hostname -I | cut -d" " -f1\nWindows   : ipconfig`}
+              </pre>
             </div>
           </div>
         )}
@@ -321,7 +394,7 @@ export default function CollabPanel({ onClose }) {
   )
 }
 
-// ─── Composants UI ────────────────────────────────────────────────
+// ─── Composants UI ─────────────────────────────────────────────
 
 function UserRow({ name, color, role, status }) {
   return (
@@ -331,9 +404,8 @@ function UserRow({ name, color, role, status }) {
     }}>
       <div style={{
         width:22, height:22, borderRadius:'50%',
-        background:color || '#2c3e50',
-        display:'flex', alignItems:'center',
-        justifyContent:'center',
+        background: color || '#2c3e50',
+        display:'flex', alignItems:'center', justifyContent:'center',
         fontSize:9, fontWeight:700, color:'#fff', flexShrink:0,
       }}>
         {name?.[0]?.toUpperCase()}
@@ -346,7 +418,7 @@ function UserRow({ name, color, role, status }) {
         fontSize:8, padding:'1px 5px', borderRadius:3,
         background: status==='actif' ? '#eafaf1' : 'var(--lb-bg)',
         color:      status==='actif' ? '#27ae60' : 'var(--lb-muted)',
-        border:     `1px solid ${status==='actif' ? '#a9dfbf' : 'var(--lb-border)'}`,
+        border:`1px solid ${status==='actif' ? '#a9dfbf' : 'var(--lb-border)'}`,
       }}>
         {status}
       </span>
@@ -374,43 +446,13 @@ function Field({ label, value, onChange, placeholder, onEnter }) {
   )
 }
 
-function QRCode({ value }) {
-  // QR code SVG minimaliste
-  const seed  = value.split('').reduce((a,c) => a+c.charCodeAt(0), 0)
-  const size  = 9
-  const cells = Array.from({ length:size }, (_, r) =>
-    Array.from({ length:size }, (_, c) => {
-      if ((r<3&&c<3)||(r<3&&c>5)||(r>5&&c<3)) return 1
-      return (seed + r * size + c * 7) % 3 === 0 ? 1 : 0
-    })
-  )
-  return (
-    <div style={{
-      background:'#fff', borderRadius:4, padding:8,
-      display:'flex', alignItems:'center', justifyContent:'center',
-    }}>
-      <svg width={size*7} height={size*7} viewBox={`0 0 ${size} ${size}`}>
-        {cells.map((row, r) =>
-          row.map((cell, c) =>
-            cell ? (
-              <rect key={`${r}-${c}`}
-                x={c} y={r} width={1} height={1} fill="#2c3e50"
-              />
-            ) : null
-          )
-        )}
-      </svg>
-    </div>
-  )
-}
-
-// ─── Styles ───────────────────────────────────────────────────────
+// ─── Styles ───────────────────────────────────────────────────
 
 const panelStyle = {
   position:      'fixed',
   top:           60,
   right:         12,
-  width:         260,
+  width:         270,
   maxHeight:     'calc(100vh - 80px)',
   background:    'var(--lb-surface)',
   border:        '1px solid var(--lb-border)',
@@ -427,7 +469,7 @@ const headerStyle = {
   display:      'flex',
   alignItems:   'center',
   gap:          8,
-  cursor:       'grab',
+  flexShrink:   0,
 }
 
 const closeBtn = {
@@ -440,23 +482,16 @@ const inputStyle = {
   background:'var(--lb-bg)',
   border:'1px solid var(--lb-border)',
   borderRadius:4, color:'var(--lb-text)',
-  fontSize:10, fontFamily:'var(--font-ui)', outline:'none',
-  boxSizing:'border-box',
+  fontSize:10, fontFamily:'var(--font-ui)',
+  outline:'none', boxSizing:'border-box',
 }
 
 const primaryBtnStyle = {
-  width:'100%', padding:'7px 0', marginTop:8,
+  width:'100%', padding:'7px 0', marginTop:4,
   borderRadius:4, border:'none',
   background:'var(--lb-text)', color:'#fff',
   fontSize:10, fontWeight:600, cursor:'pointer',
   fontFamily:'var(--font-ui)',
-}
-
-const secondaryBtnStyle = {
-  width:'100%', padding:'6px 0',
-  borderRadius:4, border:'1px solid var(--lb-border)',
-  background:'transparent', color:'var(--lb-muted)',
-  fontSize:10, cursor:'pointer', fontFamily:'var(--font-ui)',
 }
 
 const dangerBtnStyle = {

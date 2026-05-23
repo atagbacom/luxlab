@@ -50,77 +50,107 @@ export default function SimCanvas() {
     return () => obs.disconnect()
   }, [])
 
-  // ─── Rendu canvas 2D ─────────────────────────────────────────────
-  useEffect(() => {
-    const cvs = canvasRef.current
-    if (!cvs) return
-    cvs.width  = size.w
-    cvs.height = size.h
-    const ctx  = cvs.getContext('2d')
-    ctx.clearRect(0, 0, size.w, size.h)
-    if (!isRunning) return
+// ─── Rendu canvas — se déclenche à chaque changement de résultats ──
+useEffect(() => {
+  const cvs = canvasRef.current
+  if (!cvs) return
+  const ctx = cvs.getContext('2d')
 
-    ctx.save()
-    ctx.translate(pan.x, pan.y)
-    ctx.scale(zoom, zoom)
+  // Toujours nettoyer
+  cvs.width  = size.w
+  cvs.height = size.h
+  ctx.clearRect(0, 0, size.w, size.h)
 
+  if (!isRunning || !results?.rays?.length) return
+
+  ctx.save()
+  ctx.translate(pan.x, pan.y)
+  ctx.scale(zoom.x, zoom.y)
+
+  // Appeler renderResult de tous les moteurs actifs
+  const engines = registry.getAllEngines().filter(e => {
+    try { return e.canHandle(components) } catch { return false }
+  })
+
+  for (const engine of engines) {
+    try {
+      engine.renderResult(ctx, results, {
+        renderSettings: renderSettings || {
+          cie:true, glow:true, hdr:false, bloom:false, glowBlur:4
+        },
+        zoom,
+      })
+    } catch (err) {
+      console.warn('[Canvas] renderResult error:', err.message)
+    }
+  }
+
+  // Franges d'interférence sur l'écran
+  if (results?.waveResults?.youngProfile) {
+    try {
+      renderInterferenceOnScreen(ctx, components, results, 1, { x:0, y:0 })
+    } catch (err) {
+      console.warn('[Canvas] interference render:', err.message)
+    }
+  }
+
+  ctx.restore()
+}, [results, isRunning, size, zoom, pan, components, renderSettings])
+
+
+// ─── Simulation — se relance à chaque changement de composants ────
+useEffect(() => {
+  if (!isRunning) return
+  if (components.length === 0) { setResults({}); return }
+
+  let cancelled = false
+
+  const run = async () => {
     const engines = registry.getAllEngines().filter(e => {
       try { return e.canHandle(components) } catch { return false }
     })
 
-    for (const engine of engines) {
-      if (engine?.renderResult) {
-        engine.renderResult(ctx, results, { renderSettings, zoom })
-      }
+    if (engines.length === 0) {
+      console.warn('[Canvas] Aucun moteur pour :', components.map(c => c.type))
+      return
     }
-
-    // Franges sur l'écran
-    if (results?.waveResults?.youngProfile) {
-      renderInterferenceOnScreen(ctx, components, results, 1, { x:0, y:0 })
-    }
-
-    ctx.restore()
-  }, [results, isRunning, size, zoom, pan, components, renderSettings])
-
-  // ─── Simulation auto ──────────────────────────────────────────────
-  useEffect(() => {
-    if (!isRunning || components.length === 0) return
 
     const opts = buildOptions(fidelity)
-    const engines = registry.getAllEngines().filter(e => {
-      try { return e.canHandle(components) } catch { return false }
-    })
 
-    if (engines.length === 0) return
+    try {
+      let merged = {
+        rays: [], intersections: [], images: [],
+        waveResults: {}, quantumResults: {},
+        nuclearResults: {}, spectroResults: {},
+      }
 
-    const run = async () => {
-      try {
-        let merged = {
-          rays:[], intersections:[], images:[],
-          waveResults:{}, quantumResults:{},
-          nuclearResults:{}, spectroResults:{},
-        }
-        for (const engine of engines) {
-          const r = await Promise.resolve(engine.run(components, opts))
-          merged.rays          = [...merged.rays,         ...(r.rays         || [])]
-          merged.intersections = [...merged.intersections,...(r.intersections || [])]
-          merged.images        = [...merged.images,       ...(r.images        || [])]
-          if (r.waveResults)   Object.assign(merged.waveResults,   r.waveResults)
-          if (r.quantumResults)Object.assign(merged.quantumResults, r.quantumResults)
-          if (r.nuclearResults)Object.assign(merged.nuclearResults, r.nuclearResults)
-          if (r.spectroResults)Object.assign(merged.spectroResults, r.spectroResults)
-          merged.durationMs = r.durationMs
-        }
-        setResults(merged)
-      } catch (err) {
-        if (err.message !== 'cancelled')
-          console.warn('[Canvas] Moteur:', err.message)
+      for (const engine of engines) {
+        const r = await Promise.resolve(engine.run(components, opts))
+        if (cancelled) return
+
+        merged.rays          = [...merged.rays,         ...(r.rays         || [])]
+        merged.intersections = [...merged.intersections,...(r.intersections || [])]
+        merged.images        = [...merged.images,       ...(r.images        || [])]
+        if (r.waveResults)   Object.assign(merged.waveResults,   r.waveResults)
+        if (r.quantumResults)Object.assign(merged.quantumResults, r.quantumResults)
+        if (r.nuclearResults)Object.assign(merged.nuclearResults, r.nuclearResults)
+        if (r.spectroResults)Object.assign(merged.spectroResults, r.spectroResults)
+        if (r.durationMs)    merged.durationMs = r.durationMs
+      }
+
+      if (!cancelled) setResults(merged)
+
+    } catch (err) {
+      if (!cancelled && err.message !== 'cancelled') {
+        console.warn('[Canvas] Moteur erreur:', err.message)
       }
     }
+  }
 
-    run()
-  }, [components, isRunning, fidelity])
+  run()
+  return () => { cancelled = true }
 
+}, [components, isRunning, fidelity])
   // ─── Drop depuis sidebar ──────────────────────────────────────────
   const handleDrop = useCallback((e) => {
     e.preventDefault()

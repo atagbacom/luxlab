@@ -612,126 +612,146 @@ function runGeoJS(components, options = {}) {
   const result  = { rays:[], intersections:[], images:[], durationMs:0 }
   const t0      = performance.now()
   const source  = components.find(c => c.type === 'source')
-  if (!source) return result
+  if (!source)  return result
 
-  const wl        = source.params?.wavelength  || 550
-  const sourceType   = source.params?.sourceType || 'monochromatique'
-const wavelengths  = sourceType === 'polychromatique'
-  ? [440, 490, 550, 590, 650]   // violet, bleu, vert, jaune, rouge
-  : [wl]
-  const intensity = source.params?.intensity   || 1.0
-  const coherence = source.params?.coherence   || 'high'
-
-  // La cohérence affecte le nombre de rayons et leur divergence
-  const coherenceSpread = { high:0, medium:8, low:20 }
-  const extraSpread     = coherenceSpread[coherence] || 0
-
-  const numRays   = options.numRays  || 7
-  const maxX      = options.rayLength || 1200
-  const spread    = 60 + extraSpread
+  const p          = source.params || {}
+  const wl         = p.wavelength    || 550
+  const intensity  = p.intensity     || 1.0
+  const sourceType = p.sourceType    || 'parallel'
+  const numRays    = options.numRays || 7
+  const maxX       = options.rayLength || 1200
 
   const obstacles = components
-    .filter(c =>
-      ['lens','mirror','prism','screen','blocker'].includes(c.type)
-    )
-    .sort((a, b) => a.x - b.x)
-    .filter(c => c.x > source.x)
+    .filter(c => ['lens','mirror','prism','screen','blocker','filter'].includes(c.type))
+    .sort((a,b) => a.x - b.x)
 
-for (const currentWL of wavelengths) {
-  const raysForWL = sourceType === 'polychromatique' ? 3 : numRays
+  // ── Générer les rayons selon le type de source ──────────────────
 
-  for (let i = 0; i < raysForWL; i++) {
-    const offset = raysForWL > 1
-      ? (i - Math.floor(raysForWL / 2)) * (spread / Math.max(raysForWL - 1, 1))
-      : 0
+  const raysToTrace = buildRays(source, sourceType, p, numRays, wl, intensity)
 
-    const angleNoise = extraSpread > 0
-      ? ((i * 7919) % 100 - 50) / 1000 * (extraSpread / 10)
-      : 0
-
-    let x     = source.x + 25
-    let y     = source.y + offset
-    let angle = angleNoise
+  for (const { ox, oy, angle: initAngle, wl: rayWL, intensity: rayI } of raysToTrace) {
+    let x     = ox
+    let y     = oy
+    let angle = initAngle
     let alive = true
     const segments = [{ x, y }]
 
     for (const obs of obstacles) {
-      if (!alive || obs.x <= x) continue
+      if (!alive) break
+      // Rayon continu hors repère de l'obstacle
+      if (obs.x <= x) continue
+
       const dx = obs.x - x
-      y = y + dx * Math.tan(angle)
-      x = obs.x
+      y        = y + dx * Math.tan(angle)
+      x        = obs.x
       segments.push({ x, y })
 
-      if (obs.type === 'lens') {
-        const f        = obs.params?.focalLength || 50
-        const diameter = obs.params?.diameter   || 40
-        const halfD    = diameter * 0.4
+      switch (obs.type) {
 
-        if (Math.abs(y - obs.y) > halfD) {
-          alive = false
-          result.intersections.push({ x, y, type:'blocked' })
-        } else {
-          if (Math.abs(f) > 1e-10) angle -= (y - obs.y) / f
-          result.intersections.push({ x, y, type:'refraction' })
+        case 'lens': {
+          const f    = obs.params?.focalLength || 50
+          const diam = obs.params?.diameter    || 40
+          const mat  = obs.params?.material    || 'BK7'
+          const n    = refractiveIndex(mat, rayWL)
+          const nRef = refractiveIndex(mat, 550)
+          const fc   = Math.abs(f) > 1e-10
+            ? f * (nRef - 1) / Math.max(n - 1, 1e-10)
+            : f
+
+          // Vignettage : hors diamètre → continue sans réfraction
+          if (Math.abs(y - obs.y) > diam * 0.5) {
+            // Pas d'intersection — le rayon passe à côté
+          } else {
+            if (Math.abs(fc) > 1e-10) angle -= (y - obs.y) / fc
+            result.intersections.push({ x, y, type:'refraction' })
+          }
+          break
         }
-      }
 
-      if (obs.type === 'mirror') {
-        const a = (obs.params?.angle || 45) * Math.PI / 180
-        angle = -angle + 2 * a
-        result.intersections.push({ x, y, type:'reflection' })
-      }
-
-      if (obs.type === 'prism') {
-        const mat  = obs.params?.material || 'BK7'
-        const apex = (obs.params?.apexAngle || 60) * Math.PI / 180
-        const n    = refractiveIndex(mat, currentWL)
-        const dn   = 0.008 * (550 - currentWL) / 100
-        angle += (n + dn - 1) * apex
-        result.intersections.push({ x, y, type:'dispersion' })
-      }
-
-      if (obs.type === 'screen') {
-        alive = false
-        result.intersections.push({ x, y, type:'detection' })
-      }
-
-      if (obs.type === 'blocker') {
-        const h = obs.params?.height || 60
-        if (Math.abs(y - obs.y) < h / 2) {
-          alive = false
-          result.intersections.push({ x, y, type:'blocked' })
+        case 'mirror': {
+          const a = (obs.params?.angle || 45) * Math.PI / 180
+          angle   = 2 * a - angle
+          result.intersections.push({ x, y, type:'reflection' })
+          break
         }
-      }
 
-      if (obs.type === 'filter') {
-        const center    = obs.params?.centerWL    || 550
-        const bandwidth = obs.params?.bandwidth   || 50
-        const T         = obs.params?.transmittance || 1.0
-        const dist      = Math.abs(currentWL - center)
+        case 'prism': {
+          const mat  = obs.params?.material  || 'BK7'
+          const apex = (obs.params?.apexAngle || 60) * Math.PI / 180
+          const n    = refractiveIndex(mat, rayWL)
+          const nRef = refractiveIndex(mat, 550)
+          angle += (n - nRef) * apex * 3  // dispersion chromatique visible
+          result.intersections.push({ x, y, type:'dispersion' })
+          break
+        }
 
-        const sigma = bandwidth / 2.355
-        const transmission = T * Math.exp(-(dist * dist) / (2 * sigma * sigma))
+        case 'filter': {
+          const center = obs.params?.centerWL    || 550
+          const bw     = obs.params?.bandwidth   || 50
+          const sigma  = bw / 2.355
+          const T = Math.exp(-((rayWL - center) ** 2) / (2 * sigma * sigma))
+          if (T < 0.05) {
+            alive = false
+            result.intersections.push({ x, y, type:'blocked' })
+          } else {
+            result.intersections.push({ x, y, type:'refraction' })
+          }
+          break
+        }
 
-        if (transmission < 0.05) {
-          alive = false
-          result.intersections.push({ x, y, type:'blocked' })
-        } else {
-          result.intersections.push({ x, y, type:'refraction' })
+        case 'screen': {
+          const h = (obs.params?.height || 80) * 0.5
+          if (Math.abs(y - obs.y) <= h) {
+            alive = false
+            result.intersections.push({ x, y, type:'detection' })
+          }
+          // Hors de la hauteur → continue
+          break
+        }
+
+        case 'blocker': {
+          const shape = obs.params?.shape       || 'rectangle'
+          const w     = obs.params?.width       || 10
+          const h     = obs.params?.height      || 60
+          const r     = obs.params?.radius      || 30
+          const refle = obs.params?.reflective  || false
+          const n_obs = obs.params?.refractiveIndex || 1.0
+
+          const dy_loc = y - obs.y
+          const hit = shape === 'circle'
+            ? dy_loc*dy_loc <= r*r
+            : shape === 'line'
+              ? Math.abs(dy_loc) <= h/2
+              : Math.abs(dy_loc) <= h/2   // rectangle
+
+          if (hit) {
+            if (refle) {
+              angle = -angle
+              result.intersections.push({ x, y, type:'reflection' })
+            } else if (n_obs > 1.01) {
+              const sinT = Math.sin(angle) / n_obs
+              if (Math.abs(sinT) <= 1) angle = Math.asin(sinT)
+              result.intersections.push({ x, y, type:'refraction' })
+            } else {
+              alive = false
+              result.intersections.push({ x, y, type:'blocked' })
+            }
+          }
+          break
         }
       }
     }
 
+    // Terminer le rayon au bord visible (pas à l'infini)
     if (alive) {
-      segments.push({
-        x: maxX,
-        y: y + (maxX - x) * Math.tan(angle),
-      })
+      // Calculer le point de sortie en utilisant maxX dynamique
+      const endX  = maxX
+      const endY  = y + (endX - x) * Math.tan(angle)
+      segments.push({ x: endX, y: endY })
     }
 
-    result.rays.push({ segments, wl: currentWL, intensity })
+    result.rays.push({ segments, wl: rayWL, intensity: rayI })
   }
-}
 
   // Images conjuguées
   const lenses = obstacles.filter(c => c.type === 'lens')
@@ -757,6 +777,185 @@ for (const currentWL of wavelengths) {
 
   result.durationMs = performance.now() - t0
   return result
+}
+
+// ─── Génère les rayons selon le type de source ────────────────────
+
+function buildRays(source, sourceType, p, numRays, wl, intensity) {
+  const ox = source.x + 22
+  const oy = source.y
+  const rays = []
+
+  switch (sourceType) {
+
+    case 'point': {
+      // Rayons dans toutes les directions (360° divisé en numRays)
+      const spread = Math.PI * 1.4   // ±70° de part et d'autre de l'axe
+      for (let i = 0; i < numRays; i++) {
+        const angle = -spread/2 + (i / Math.max(numRays-1,1)) * spread
+        rays.push({ ox, oy, angle, wl, intensity })
+      }
+      break
+    }
+
+    case 'conical': {
+      const alpha  = (p.coneAngle || 15) * Math.PI / 180
+      const spread = p.beamDiameter || 40
+      for (let i = 0; i < numRays; i++) {
+        const t      = numRays > 1 ? i / (numRays-1) : 0.5
+        const offY   = (t - 0.5) * spread
+        const angle  = (t - 0.5) * alpha * 2
+        rays.push({ ox, oy: oy + offY, angle, wl, intensity })
+      }
+      break
+    }
+
+    case 'extended': {
+      // Chaque point de la source étendue émet un rayon horizontal
+      const h = p.sourceHeight || 40
+      for (let i = 0; i < numRays; i++) {
+        const t    = numRays > 1 ? i / (numRays-1) : 0.5
+        const offY = (t - 0.5) * h
+        rays.push({ ox, oy: oy + offY, angle: 0, wl, intensity })
+      }
+      break
+    }
+
+    case 'gaussian': {
+      const w0   = p.waist      || 20
+      const divR = (p.divergence || 0.5) * Math.PI / 180
+      for (let i = 0; i < numRays; i++) {
+        const t    = numRays > 1 ? i / (numRays-1) : 0.5
+        const u    = (t - 0.5) * 2.5  // -1.25 à +1.25 sigma
+        const offY = u * w0
+        // Profil gaussien → intensité variable
+        const iRay = intensity * Math.exp(-u*u)
+        const angle = offY * divR / Math.max(w0, 1)
+        rays.push({ ox, oy: oy + offY, angle, wl, intensity: iRay })
+      }
+      break
+    }
+
+    case 'fiber_output': {
+      const NA      = p.numericalAperture || 0.12
+      const thetaM  = Math.asin(Math.min(NA, 0.99))
+      for (let i = 0; i < numRays; i++) {
+        const t     = numRays > 1 ? i / (numRays-1) : 0.5
+        const angle = -thetaM + t * thetaM * 2
+        rays.push({ ox, oy, angle, wl, intensity })
+      }
+      break
+    }
+
+    case 'polychromatic': {
+      // 7 longueurs d'onde → spectre visible complet
+      const wavelengths = [405, 436, 487, 546, 587, 623, 694]
+      const spread      = 50
+      const perWL       = Math.max(1, Math.floor(numRays / wavelengths.length))
+      for (const w of wavelengths) {
+        for (let i = 0; i < perWL; i++) {
+          const t    = perWL > 1 ? i / (perWL-1) : 0.5
+          const offY = (t - 0.5) * spread
+          rays.push({ ox, oy: oy + offY, angle: 0, wl: w, intensity })
+        }
+      }
+      break
+    }
+
+    case 'led': {
+      // Spectre gaussien centré sur λ₀
+      const bw      = p.ledBandwidth || 30
+      const sigma   = bw / 2.355
+      const wls     = Array.from({length:5}, (_,i) => wl + (i-2)*bw/2)
+      const spread  = p.beamDiameter || 40
+      for (const w of wls) {
+        const relI = Math.exp(-((w - wl) ** 2) / (2 * sigma * sigma))
+        const n    = Math.max(1, Math.floor(numRays / wls.length))
+        for (let i = 0; i < n; i++) {
+          const t    = n > 1 ? i/(n-1) : 0.5
+          const offY = (t - 0.5) * spread
+          rays.push({ ox, oy: oy+offY, angle:0, wl:w,
+            intensity: intensity * relI })
+        }
+      }
+      break
+    }
+
+    case 'spectral_lamp': {
+      // Raies atomiques exactes
+      const lampLines = {
+        sodium:   [{ wl:589.0, I:1.0 }, { wl:589.6, I:0.98 }],
+        mercury:  [{ wl:404.7, I:0.35},{ wl:435.8, I:1.0 },
+                   { wl:546.1, I:0.85},{ wl:578.0, I:0.6 }],
+        helium:   [{ wl:447.1, I:0.45},{ wl:501.6, I:0.55},
+                   { wl:587.6, I:1.0 },{ wl:667.8, I:0.7 }],
+        hydrogen: [{ wl:656.3, I:1.0 },{ wl:486.1, I:0.56},
+                   { wl:434.0, I:0.30},{ wl:410.2, I:0.16}],
+        neon:     [{ wl:585.2, I:0.7 },{ wl:614.3, I:0.85},
+                   { wl:640.2, I:1.0 },{ wl:692.9, I:0.55}],
+      }
+      const lines  = lampLines[p.lampElement || 'sodium'] || lampLines.sodium
+      const spread = 30
+      for (const line of lines) {
+        const n = Math.max(1, Math.floor(numRays / lines.length))
+        for (let i = 0; i < n; i++) {
+          const t    = n > 1 ? i/(n-1) : 0.5
+          const offY = (t - 0.5) * spread
+          rays.push({ ox, oy: oy+offY, angle:0,
+            wl: line.wl, intensity: intensity * line.I })
+        }
+      }
+      break
+    }
+
+    case 'blackbody': {
+      // Loi de Planck → intensités relatives sur spectre visible
+      const T    = p.temperature || 3000
+      const wls  = [420, 470, 520, 570, 620, 670, 720]
+      const spread = p.beamDiameter || 50
+      const planck = (w) => {
+        const x = 2898000 / (T * w)
+        return x > 50 ? 0 : 1 / (Math.exp(x) - 1 + 1e-10)
+      }
+      const maxP = Math.max(...wls.map(planck))
+      const perW = Math.max(1, Math.floor(numRays / wls.length))
+      for (const w of wls) {
+        const relI = planck(w) / maxP
+        for (let i = 0; i < perW; i++) {
+          const t    = perW > 1 ? i/(perW-1) : 0.5
+          const offY = (t - 0.5) * spread
+          rays.push({ ox, oy: oy+offY, angle:0,
+            wl: w, intensity: intensity * relI })
+        }
+      }
+      break
+    }
+
+    default:
+      // Laser parallèle (parallel)
+      for (let i = 0; i < numRays; i++) {
+        const t    = numRays > 1 ? i / (numRays-1) : 0.5
+        const offY = (t - 0.5) * (p.beamDiameter || 60)
+        rays.push({ ox, oy: oy + offY, angle: 0, wl, intensity })
+      }
+  }
+
+  return rays
+}
+
+// ─── Indice de réfraction Cauchy ─────────────────────────────────
+
+function refractiveIndex(material, wl_nm) {
+  const wl = wl_nm / 1000  // nm → µm
+  const params = {
+    'BK7':          [1.5168, 0.00420],
+    'Fused Silica': [1.4580, 0.00354],
+    'Sapphire':     [1.7550, 0.01080],
+    'ZnSe':         [2.4360, 0.09000],
+    'CaF2':         [1.4260, 0.00270],
+  }
+  const [a, b] = params[material] || [1.5168, 0.00420]
+  return a + b / (wl * wl)
 }
 
 // Indice de réfraction Cauchy

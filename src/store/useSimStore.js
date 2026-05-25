@@ -85,7 +85,10 @@ export const useSimStore = create((set, get) => ({
 
   toggleSim: () => {
     const next = !get().isRunning
-    set({ isRunning: next, results: next ? get().results : {} })
+    set({
+      isRunning: next,
+      results:   {},   // ← toujours vider, pas seulement à l'arrêt
+    })
     registry.fireHook(next ? 'simStart' : 'simStop', get().components)
   },
 

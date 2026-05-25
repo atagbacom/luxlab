@@ -15,7 +15,27 @@ import { useAppStore }          from './store/useAppStore'
 
 async function bootstrap() {
   console.log('[Bootstrap] Démarrage...')
+  // Enregistrement SW avec détection de mise à jour
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', async () => {
+    const reg = await navigator.serviceWorker.register('/sw.js')
 
+    // Détecter un nouveau SW en attente
+    reg.addEventListener('updatefound', () => {
+      const newWorker = reg.installing
+      newWorker?.addEventListener('statechange', () => {
+        if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+          // Nouvelle version disponible → recharger automatiquement
+          newWorker.postMessage({ type: 'SKIP_WAITING' })
+          window.location.reload()
+        }
+      })
+    })
+
+    // Vérifier les mises à jour toutes les 30 minutes
+    setInterval(() => reg.update(), 30 * 60 * 1000)
+  })
+}
   // 1. Charger les plugins
   await loadAll()
 

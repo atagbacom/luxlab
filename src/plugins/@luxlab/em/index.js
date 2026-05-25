@@ -83,8 +83,11 @@ plugin.addEngine({
   id:   '@luxlab/em/engine',
   name: 'Moteur FDTD',
 
+  // Ne prend en charge QUE les composants EM — pas les composants geo
   canHandle: (components) =>
-    components.some(c => c.type === 'fdtd-source'),
+    components.some(c => c.type === 'fdtd-source')
+    && !components.some(c => c.type === 'source'),
+    // ← si source classique présente, laisser geo-optics gérer
 
   run: async (components, options) => {
     const result = {
@@ -95,7 +98,7 @@ plugin.addEngine({
     const src = components.find(c => c.type === 'fdtd-source')
     if (!src) return result
 
-    const obstacle = components.find(c => c.type === 'fdtd-obstacle')
+    const obs = components.find(c => c.type === 'fdtd-obstacle')
 
     const params = {
       grid_size:  parseInt(src.params?.gridSize) || 128,
@@ -103,37 +106,37 @@ plugin.addEngine({
       steps:      src.params?.steps      || 400,
       source_x:   src.params?.sourceX    || 0.2,
       source_y:   src.params?.sourceY    || 0.5,
-      obstacle:   obstacle ? {
-        x1: obstacle.params?.x1 || 0.45,
-        y1: obstacle.params?.y1 || 0.2,
-        x2: obstacle.params?.x2 || 0.5,
-        y2: obstacle.params?.y2 || 0.8,
-        refractive_index: obstacle.params?.refractiveIndex || 1.5,
+      obstacle:   obs ? {
+        x1: obs.params?.x1 || 0.45,
+        y1: obs.params?.y1 || 0.2,
+        x2: obs.params?.x2 || 0.5,
+        y2: obs.params?.y2 || 0.8,
+        refractive_index: obs.params?.refractiveIndex || 1.5,
       } : null,
     }
 
     try {
       const { bridge } = await import('../../../core/SimulationBridge.js')
       if (bridge.isReady) {
+        console.log('[EM] Lancement FDTD via WASM...')
         const fdtdResult = await bridge.runFDTD(params)
+        console.log('[EM] FDTD terminé:', fdtdResult.duration_ms?.toFixed(1), 'ms')
         result.emResults  = fdtdResult
-        result.durationMs = fdtdResult.duration_ms
+        result.durationMs = fdtdResult.duration_ms || 0
         return result
       }
     } catch (err) {
-      console.warn('[em] WASM non disponible:', err.message)
+      console.warn('[EM] WASM échoué, fallback JS:', err.message)
     }
 
-    // Fallback JS — FDTD simplifié
+    // Fallback JS
+    console.log('[EM] Fallback JS FDTD...')
     result.emResults  = runFDTDFallback(params)
     result.durationMs = result.emResults.duration_ms
     return result
   },
 
-  renderResult: (ctx2d, result) => {
-    // Le rendu EM est fait dans EMPanel — rien sur le canvas principal
-    // (pour ne pas interférer avec les autres plugins)
-  },
+  renderResult: () => {},
 })
 
 plugin.addPanel({

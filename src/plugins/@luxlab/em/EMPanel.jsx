@@ -76,11 +76,26 @@ export default function EMPanel({ results, components, isRunning }) {
     </div>
   )
 
-  if (isRunning && !emResult) return (
-    <div style={{ padding:12, fontSize:10, color:'var(--lb-muted)', textAlign:'center' }}>
-      Calcul FDTD en cours...
-    </div>
-  )
+  if (isRunning && !emResult) {
+    return (
+      <div style={{ padding:12 }}>
+        <div style={{
+          display:'flex', alignItems:'center', gap:8,
+          fontSize:10, color:'var(--lb-muted)',
+        }}>
+          {/* Spinner simple */}
+          <div style={{
+            width:12, height:12, borderRadius:'50%',
+            border:'2px solid var(--lb-border)',
+            borderTopColor:'var(--lb-text)',
+            animation:'spin 1s linear infinite',
+          }}/>
+          Calcul FDTD en cours...
+        </div>
+        <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
+      </div>
+    )
+  }
 
   return (
     <div style={{ padding:'10px 12px' }}>

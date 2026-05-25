@@ -1,39 +1,58 @@
-const CACHE = 'luxlab-v1'
+const CACHE_NAME = 'luxlab-v' + Date.now()  // version unique à chaque build
+const STATIC = ['/', '/index.html']
 
-const STATIC = [
-  '/',
-  '/index.html',
-]
-
+// À l'installation : mettre en cache les essentiels
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(STATIC))
+    caches.open(CACHE_NAME)
+      .then(c => c.addAll(STATIC))
+      .then(() => self.skipWaiting())  // forcer l'activation immédiate
   )
-  self.skipWaiting()
 })
 
+// À l'activation : supprimer les anciens caches
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
-    )
+    caches.keys()
+      .then(keys => Promise.all(
+        keys
+          .filter(k => k !== CACHE_NAME)
+          .map(k => {
+            console.log('[SW] Suppression ancien cache:', k)
+            return caches.delete(k)
+          })
+      ))
+      .then(() => self.clients.claim())  // prendre le contrôle immédiatement
   )
-  self.clients.claim()
 })
 
+// Fetch : network-first (vérifie le réseau, cache en fallback)
 self.addEventListener('fetch', e => {
-  // Ignorer les requêtes non-GET
   if (e.request.method !== 'GET') return
 
+  // Toujours aller chercher la dernière version du réseau
   e.respondWith(
-    caches.match(e.request).then(cached => {
-      if (cached) return cached
-      return fetch(e.request).then(response => {
-        if (!response || response.status !== 200) return response
+    fetch(e.request)
+      .then(response => {
+        if (!response || response.status !== 200 || response.type === 'opaque') {
+          return response
+        }
+        // Mettre en cache la nouvelle version
         const clone = response.clone()
-        caches.open(CACHE).then(c => c.put(e.request, clone))
+        caches.open(CACHE_NAME).then(c => c.put(e.request, clone))
         return response
-      }).catch(() => caches.match('/index.html'))
-    })
+      })
+      .catch(() => {
+        // Réseau indisponible → fallback cache
+        return caches.match(e.request)
+          .then(cached => cached || caches.match('/index.html'))
+      })
   )
+})
+
+// Écouter les messages pour forcer le rechargement
+self.addEventListener('message', e => {
+  if (e.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  }
 })

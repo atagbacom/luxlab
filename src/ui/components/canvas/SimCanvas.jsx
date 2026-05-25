@@ -90,24 +90,32 @@ export default function SimCanvas() {
   }, [results, isRunning, size, zoom.x, zoom.y, pan.x, pan.y, components, renderSettings])
 
   // ─── Simulation ───────────────────────────────────────────────────
+// Ajouter un compteur de run pour forcer le re-déclenchement
+  const runCounter = useRef(0)
+
   useEffect(() => {
     if (!isRunning) return
     if (components.length === 0) { setResults({}); return }
 
+    // Incrémenter le compteur à chaque lancement
+    runCounter.current += 1
+    const currentRun = runCounter.current
     let cancelled = false
 
     const run = async () => {
       const engines = registry.getAllEngines().filter(e => {
         try { return e.canHandle(components) } catch { return false }
       })
-      if (engines.length === 0) return
+      if (engines.length === 0) {
+        console.warn('[Canvas] Aucun moteur pour:', components.map(c=>c.type))
+        return
+      }
 
       const opts = {
         ...buildOptions(fidelity),
         canvasWidth:  size.w,
         canvasHeight: size.h,
-        pan,
-        zoom,
+        pan, zoom,
         scale: scale ?? 1.0,
       }
 
@@ -116,10 +124,13 @@ export default function SimCanvas() {
           rays:[], intersections:[], images:[],
           waveResults:{}, quantumResults:{},
           nuclearResults:{}, spectroResults:{},
+          emResults: null,   // ← AJOUTER
         }
+
         for (const engine of engines) {
           const r = await Promise.resolve(engine.run(components, opts))
-          if (cancelled) return
+          if (cancelled || runCounter.current !== currentRun) return
+
           merged.rays          = [...merged.rays,         ...(r.rays         ||[])]
           merged.intersections = [...merged.intersections,...(r.intersections||[])]
           merged.images        = [...merged.images,       ...(r.images       ||[])]
@@ -127,9 +138,14 @@ export default function SimCanvas() {
           if (r.quantumResults) Object.assign(merged.quantumResults, r.quantumResults)
           if (r.nuclearResults) Object.assign(merged.nuclearResults, r.nuclearResults)
           if (r.spectroResults) Object.assign(merged.spectroResults, r.spectroResults)
+          if (r.emResults)      merged.emResults = r.emResults   // ← AJOUTER
           if (r.durationMs)     merged.durationMs = r.durationMs
         }
-        if (!cancelled) setResults(merged)
+
+        if (!cancelled && runCounter.current === currentRun) {
+          setResults(merged)
+        }
+
       } catch (err) {
         if (!cancelled && err.message !== 'cancelled')
           console.warn('[Canvas] Moteur:', err.message)
@@ -138,8 +154,9 @@ export default function SimCanvas() {
 
     run()
     return () => { cancelled = true }
-  }, [components, isRunning, fidelity, scale])
 
+    // ← isRunning dans les deps : se relance quand on appuie ▶
+  }, [components, isRunning, fidelity, scale, size.w, size.h])
   // ─── Drop souris depuis sidebar ───────────────────────────────────
   const handleDrop = useCallback((e) => {
     e.preventDefault()

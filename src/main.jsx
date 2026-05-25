@@ -21,6 +21,7 @@ async function bootstrap() {
 
   // 2. Restaurer les préférences UI
   const prefs = loadPreferences()
+
   if (prefs) {
     const appStore = useAppStore.getState()
     if (prefs.fidelity         !== undefined) appStore.setFidelity(prefs.fidelity)
@@ -29,6 +30,13 @@ async function bootstrap() {
     if (prefs.resultsPanelOpen === false)     appStore.toggleResultsPanel()
     console.log('[Bootstrap] Préférences restaurées')
   }
+  if (typeof prefs?.zoom === 'number') {
+    // Migration ancien format → nouveau
+    const z = prefs.zoom
+    useAppStore.getState().setZoom(z)
+  }
+ 
+
 
   // 3. Restaurer la session (composants sur le canvas)
   const session = loadSession()

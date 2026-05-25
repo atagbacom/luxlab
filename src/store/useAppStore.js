@@ -38,10 +38,17 @@ export const useAppStore = create((set, get) => ({
   }),
   toggleFocusMode: () => set(s => ({ focusMode: !s.focusMode })),
 
-  zoom: 1.0,
+  zoom:    { x: 1.0, y: 1.0 },
   pan:  { x: 0, y: 0 },
 
-  setZoom: (z) => set({ zoom: Math.min(Math.max(z, 0.15), 5.0) }),
+  setZoom: (z) => set(s => ({
+    zoom: {
+      x: Math.min(Math.max(typeof z === 'number' ? z : z.x, 0.15), 5.0),
+      y: Math.min(Math.max(typeof z === 'number' ? z : z.y, 0.15), 5.0),
+    }
+  })),
+  setZoomX: (x) => set(s => ({ zoom: { ...s.zoom, x: Math.min(Math.max(x,0.15),5.0) }})),
+  setZoomY: (y) => set(s => ({ zoom: { ...s.zoom, y: Math.min(Math.max(y,0.15),5.0) }})),
   setPan:  (p) => set({ pan: p }),
 
   selectedId:       null,

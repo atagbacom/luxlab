@@ -87,7 +87,7 @@ plugin.addEngine({
   canHandle: (components) =>
     components.some(c => c.type === 'fdtd-source')
     && !components.some(c => c.type === 'source'),
-    // ← si source classique présente, laisser geo-optics gérer
+
 
   run: async (components, options) => {
     const result = {

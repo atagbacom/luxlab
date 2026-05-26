@@ -22,10 +22,10 @@ import { WebsocketProvider } from 'y-websocket'
 
 // ─── Configuration ───────────────────────────────────────────────
 
-// URL du serveur de signaling
-// Modifiable dans Settings → Collaboration
+// URL par défaut — le serveur local lancé par npm run dev
 let SIGNALING_URL = localStorage.getItem('luxlab:collab-server')
-  || 'ws://localhost:1234'
+  || `ws://${window.location.hostname}:4444`
+  // ← utilise l'hostname actuel automatiquement
 
 export function setSignalingURL(url) {
   SIGNALING_URL = url

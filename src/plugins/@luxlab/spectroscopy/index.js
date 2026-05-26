@@ -164,6 +164,42 @@ plugin.addTemplate({
   ],
 })
 
+// ─── TP Identification spectrale ──────────────────────────────────
+plugin.addTemplate({
+  id:          'tp-identification-spectrale',
+  title:       'TP — Identification d\'un gaz inconnu',
+  description: 'Comparer le spectre d\'une lampe inconnue aux spectres de référence.',
+  level:       'intermédiaire',
+  tags:        ['spectroscopie','identification','lampe','spectre'],
+  certified:   true,
+  components: [
+    {
+      id:'src-1', type:'source', x:60, y:160,
+      params:{
+        wavelength:550, intensity:1.0,
+        sourceType:'spectral_lamp', lampElement:'mercury',
+        coherence:'high',
+      },
+    },
+    {
+      id:'src-2', type:'source', x:60, y:300,
+      params:{
+        wavelength:550, intensity:1.0,
+        sourceType:'spectral_lamp', lampElement:'helium',
+        coherence:'high',
+      },
+    },
+    {
+      id:'spec-1', type:'spectrometer', x:320, y:160,
+      params:{ element:'Mercure', mode:'emission', resolution:0.5 },
+    },
+    {
+      id:'spec-2', type:'spectrometer', x:320, y:300,
+      params:{ element:'Hélium', mode:'emission', resolution:0.5 },
+    },
+  ],
+})
+
 plugin.addI18n('fr', {
   'spectrometer.label': 'Spectromètre',
   'spectral-filter.label':'Filtre spectral',

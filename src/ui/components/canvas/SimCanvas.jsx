@@ -4,6 +4,7 @@ import { useAppStore }     from '../../../store/useAppStore'
 import { registry }        from '../../../core/plugin-api'
 import { useCollab }       from '../../../collaboration/useCollab'
 import { renderInterferenceOnScreen } from './interferenceRenderer'
+import { wavelengthToCSSFast } from '../../../core/colorScience'
 
 const MODULE_COLORS = {
   '@luxlab/geo-optics':   '#e67e22',
@@ -423,11 +424,38 @@ function CompNode({ comp, def, selected, onMouseDown }) {
           fill={`${color}22`}
           stroke={selected ? color : `${color}99`}
           strokeWidth={selected?2:1.5}/>
-      ) : isMirror ? (
-        <line x1={-30} y1={0} x2={30} y2={0}
-          stroke={color} strokeWidth={selected?3:2}
-          strokeLinecap="round"
-          transform={`rotate(${-(comp.params?.angle||45)})`}/>
+      ) :  isMirror ? (
+  <g transform={`rotate(${-(comp.params?.angle||45)})`}>
+    {/* Corps du miroir */}
+    <rect
+      x={-3} y={-32} width={6} height={64} rx={2}
+      fill={`${color}33`}
+      stroke={selected ? color : `${color}88`}
+      strokeWidth={selected?2:1.5}
+    />
+    {/* Surface réfléchissante — côté gauche (argent) */}
+    <rect
+      x={-3} y={-32} width={3} height={64}
+      fill={
+        comp.type === 'dichroic-mirror'
+          ? `${wavelengthToCSSFast(comp.params?.cutoffWL||550)}88`
+          : '#c0c0c080'
+      }
+    />
+    {/* Hachures indication face réfléchissante */}
+    {[-24,-16,-8,0,8,16,24].map(yy => (
+      <line key={yy}
+        x1={-3} y1={yy} x2={-8} y2={yy+5}
+        stroke={`${color}66`} strokeWidth={1}
+      />
+    ))}
+    {/* Flèche direction réflexion */}
+    <path
+      d="M 8,0 L 16,-8 M 8,0 L 16,8"
+      stroke={color} strokeWidth={1.5}
+      strokeLinecap="round" fill="none" opacity={0.5}
+    />
+  </g>
       ) : (
         <rect x={-20} y={-20} width={40} height={40} rx={6}
           fill={`${color}15`}

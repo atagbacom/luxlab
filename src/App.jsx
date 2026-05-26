@@ -5,6 +5,7 @@ import PropsPanel from './ui/components/panels/PropsPanel'
 import { useAppStore } from './store/useAppStore'
 import { useSimStore } from './store/useSimStore'
 import { Analytics } from '@vercel/analytics/react';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 
 export default function App() {
   const { sidebarOpen, propsPanelOpen } = useAppStore()
@@ -27,6 +28,7 @@ export default function App() {
 
       <StatusBar />
       <Analytics />
+      <SpeedInsights />
     </div>
   )
 }

@@ -85,7 +85,12 @@ plugin.addComponent({
     { key:'coating',     label:'Revêtement',   type:'select', options:['aluminium','or','argent','diélectrique'] },
   ],
   simulate: (params, ctx) => ({ type:'mirror', position:ctx?.position, angle:params.angle, R:params.reflectance }),
-  render:   ()    => ({ shape:'mirror', color:'#e67e22' }),
+  render: (props) => ({
+  shape:      'mirror',
+  color:      '#bdc3c7',
+  angle:      props?.params?.angle || 45,
+  coating:    props?.params?.coating || 'aluminium',
+}),
 })
 
 plugin.addComponent({
@@ -163,11 +168,13 @@ plugin.addComponent({
     type:'dichroic-mirror', position:ctx?.position,
     cutoffWL:params.cutoffWL, mode:params.mode, angle:params.angle,
   }),
-  render: (props) => ({
-    shape:'mirror',
-    color: wavelengthToCSSFast(props?.params?.cutoffWL || 550),
-    icon:'◈',
-  }),
+render: (props) => ({
+  shape:    'mirror',
+  color:    wavelengthToCSSFast(props?.params?.cutoffWL || 550),
+  angle:    props?.params?.angle || 45,
+  dichroic: true,
+  cutoffWL: props?.params?.cutoffWL || 550,
+}),
 })
 
 // ─── Moteur physique ──────────────────────────────────────────────
@@ -261,6 +268,120 @@ plugin.addTemplate({
   ],
 })
 
+// ─── TP Fibre Optique ─────────────────────────────────────────────
+plugin.addTemplate({
+  id:          'tp-fibre-optique',
+  title:       'TP — Fibre optique',
+  description: 'Propagation guidée dans une fibre. Angle d\'acceptance et ouverture numérique.',
+  level:       'intermédiaire',
+  tags:        ['fibre','optique','ouverture numérique','guidage'],
+  certified:   true,
+  components: [
+    {
+      id:'src-1', type:'source', x:60, y:220,
+      params:{
+        wavelength:850, intensity:1.0,
+        sourceType:'fiber_output',
+        numericalAperture:0.22,
+        coherence:'high', polarization:'none',
+      },
+    },
+    {
+      id:'lens-1', type:'lens', x:200, y:220,
+      params:{ focalLength:20, diameter:30, material:'Fused Silica', coating:'NIR' },
+    },
+    {
+      id:'blocker-1', type:'blocker', x:320, y:220,
+      params:{
+        shape:'rectangle', width:8, height:20,
+        reflective:false, refractiveIndex:1.46,
+        angle:0,
+      },
+    },
+    {
+      id:'lens-2', type:'lens', x:440, y:220,
+      params:{ focalLength:20, diameter:30, material:'Fused Silica', coating:'NIR' },
+    },
+    {
+      id:'screen-1', type:'screen', x:580, y:220,
+      params:{ height:60, sensitivity:0.9, detectorType:'photodiode' },
+    },
+  ],
+})
+
+// ─── TP Lumière Blanche + Prisme ──────────────────────────────────
+plugin.addTemplate({
+  id:          'tp-dispersion-prismatique',
+  title:       'TP — Dispersion prismatique',
+  description: 'Décomposition de la lumière blanche par un prisme BK7. Spectre arc-en-ciel.',
+  level:       'débutant',
+  tags:        ['prisme','dispersion','lumière blanche','arc-en-ciel'],
+  certified:   true,
+  components: [
+    {
+      id:'src-1', type:'source', x:60, y:220,
+      params:{
+        wavelength:550, intensity:1.5,
+        sourceType:'polychromatic',
+        beamDiameter:30,
+        coherence:'low',
+      },
+    },
+    {
+      id:'prism-1', type:'prism', x:260, y:220,
+      params:{ apexAngle:60, material:'BK7', orientation:0 },
+    },
+    {
+      id:'screen-1', type:'screen', x:500, y:300,
+      params:{ height:200, sensitivity:1.0, detectorType:'screen' },
+    },
+  ],
+})
+
+// ─── TP Corps Noir ────────────────────────────────────────────────
+plugin.addTemplate({
+  id:          'tp-corps-noir',
+  title:       'TP — Rayonnement du corps noir',
+  description: 'Spectre thermique à 3000K vs 6000K. Influence de T sur la couleur.',
+  level:       'intermédiaire',
+  tags:        ['corps noir','Planck','température','spectre'],
+  certified:   true,
+  components: [
+    {
+      id:'src-1', type:'source', x:60, y:160,
+      params:{
+        wavelength:550, intensity:1.0,
+        sourceType:'blackbody', temperature:3000,
+        beamDiameter:40,
+      },
+    },
+    {
+      id:'src-2', type:'source', x:60, y:300,
+      params:{
+        wavelength:550, intensity:1.0,
+        sourceType:'blackbody', temperature:6000,
+        beamDiameter:40,
+      },
+    },
+    {
+      id:'prism-1', type:'prism', x:280, y:160,
+      params:{ apexAngle:45, material:'BK7', orientation:0 },
+    },
+    {
+      id:'prism-2', type:'prism', x:280, y:300,
+      params:{ apexAngle:45, material:'BK7', orientation:0 },
+    },
+    {
+      id:'screen-1', type:'screen', x:500, y:160,
+      params:{ height:120, sensitivity:1.0, detectorType:'screen' },
+    },
+    {
+      id:'screen-2', type:'screen', x:500, y:300,
+      params:{ height:120, sensitivity:1.0, detectorType:'screen' },
+    },
+  ],
+})
+
 plugin.addTemplate({
   id:'simple-diverging', title:'Lentille divergente',
   description:'Image virtuelle — relation de conjugaison avec f < 0.',
@@ -317,6 +438,67 @@ plugin.addExperience({
   },
 })
 
+plugin.addExperience({
+  id:               'exp-fibre-optique',
+  title:            'Fibre optique — Ouverture numérique',
+  description:      'Mesurer l\'angle d\'acceptance d\'une fibre par variation de l\'angle de la source.',
+  estimatedDuration:'45min',
+  objectives: [
+    'Comprendre la notion d\'ouverture numérique (NA)',
+    'Observer la propagation guidée dans la fibre',
+    'Mesurer l\'angle d\'acceptance expérimentalement',
+  ],
+  theory:
+    'Une fibre optique guide la lumière par réflexion totale interne. '
+  + 'L\'ouverture numérique NA = n·sin(θ_max) définit l\'angle d\'acceptance. '
+  + 'Seuls les rayons entrant dans le cône d\'acceptance sont guidés.',
+  initialState: { components:[], settings:{} },
+  steps: [
+    {
+      id:1, title:'Source fibre',
+      instruction:'Glisse une source de type "fiber_output" sur le canvas.',
+      hint:"Glisse 'Source lumineuse' → sourceType = 'fiber_output'",
+      validate:{ type:'component-exists', componentType:'source' },
+      onSuccess:'Source fibre placée.',
+      onError:'Ajoute une source lumineuse avec type fiber_output.',
+    },
+    {
+      id:2, title:'NA entre 0.1 et 0.3',
+      instruction:'Configure l\'ouverture numérique entre 0.1 et 0.3.',
+      hint:'Sélectionne la source → slider "Ouverture numérique" dans les propriétés',
+      validate:{
+        type:'param-range', componentType:'source',
+        param:'numericalAperture', min:0.1, max:0.3,
+      },
+      onSuccess:'NA configurée. Le cône d\'acceptance est visible.',
+      onError:'Règle NA entre 0.1 et 0.3.',
+    },
+    {
+      id:3, title:'Lentille de collimation',
+      instruction:'Ajoute une lentille convergente courte (f entre 10 et 30 mm).',
+      hint:'Glisse "Lentille mince" → f entre 10 et 30 mm',
+      validate:{
+        type:'param-range', componentType:'lens',
+        param:'focalLength', min:10, max:30,
+      },
+      onSuccess:'Lentille de collimation ajoutée.',
+      onError:'Ajoute une lentille avec f entre 10 et 30 mm.',
+    },
+    {
+      id:4, title:'Simuler et observer',
+      instruction:'Lance la simulation et observe le faisceau collimaté.',
+      validate:{ type:'simulation-running' },
+      onSuccess:'Le faisceau divergent est collimté par la lentille.',
+      onError:'Clique sur ▶ Simuler.',
+    },
+  ],
+  finalAssessment:{
+    question:'Pour NA = 0.22, quel est l\'angle d\'acceptance θ en degrés ? (sin⁻¹(NA))',
+    type:'numeric', answer:12.7, tolerance:1.0, unit:'°',
+    hint:'θ = arcsin(NA) = arcsin(0.22) ≈ 12.7°',
+  },
+})
+
 plugin.addI18n('fr', {
   'source.label':'Source lumineuse', 'lens.label':'Lentille mince',
   'mirror.label':'Miroir plan', 'prism.label':'Prisme',
@@ -342,35 +524,38 @@ plugin.addSettings([
 plugin.onLoad(() => console.log('[geo-optics] Plugin chargé'))
 
 // ─── Moteur JS pur ────────────────────────────────────────────────
-
 function runGeoJS(components, options = {}) {
-  const result       = { rays:[], intersections:[], images:[], durationMs:0 }
+  const result        = { rays:[], intersections:[], images:[], durationMs:0 }
   const secondaryRays = []
-  const t0           = performance.now()
+  const t0            = performance.now()
 
-  const source = components.find(c => c.type === 'source')
-  if (!source) return result
+  // ← TOUTES les sources, pas juste la première
+  const sources = components.filter(c => c.type === 'source')
+  if (sources.length === 0) return result
 
-  const sp         = source.params || {}
-  const wl         = sp.wavelength    || 550
-  const intensity  = sp.intensity     || 1.0
-  const sourceType = sp.sourceType    || 'parallel'
-  const numRays    = options.numRays  || 7
-  const scale      = options.scale    || 1.0
+  const scale   = options.scale || 1.0
+  const numRays = options.numRays || 7
 
   const obstacles = components
     .filter(c => ['lens','mirror','prism','screen','blocker','filter','dichroic-mirror'].includes(c.type))
     .sort((a, b) => a.x - b.x)
 
-  const raysToTrace = buildRays(source, sourceType, sp, numRays, wl, intensity)
+  // ← Boucle sur chaque source
+  for (const source of sources) {
+    const sp         = source.params || {}
+    const wl         = sp.wavelength    || 550
+    const intensity  = sp.intensity     || 1.0
+    const sourceType = sp.sourceType    || 'parallel'
 
-  for (const { ox, oy, angle: initAngle, wl: rayWL, intensity: initIntensity } of raysToTrace) {
-    let x          = ox
-    let y          = oy
-    let angle      = initAngle
-    let rayI       = initIntensity   // ← let pour permettre la réassignation
-    let alive      = true
-    const segments = [{ x, y }]
+    const raysToTrace = buildRays(source, sourceType, sp, numRays, wl, intensity)
+
+    for (const { ox, oy, angle: initAngle, wl: rayWL, intensity: initIntensity } of raysToTrace) {
+      let x          = ox
+      let y          = oy
+      let angle      = initAngle
+      let rayI       = initIntensity   // ← let pour permettre la réassignation
+      let alive      = true
+      const segments = [{ x, y }]
 
     for (const obs of obstacles) {
       if (!alive) break
@@ -412,8 +597,27 @@ function runGeoJS(components, options = {}) {
         }
 
         case 'mirror': {
-          const a = (obs.params?.angle||45)*Math.PI/180
-          angle   = 2*a - angle
+          const angleDeg = obs.params?.angle || 45
+          const R        = obs.params?.reflectance || 0.98
+
+          // Normale du miroir (perpendiculaire à sa surface)
+          // Si le miroir est à 45°, sa normale est à 45° de l'axe X
+          const normalAngle = angleDeg * Math.PI / 180
+          const nx = Math.sin(normalAngle)   // composante X de la normale
+          const ny = -Math.cos(normalAngle)  // composante Y
+
+          // Angle du rayon incident
+          const dx = Math.cos(angle)
+          const dy = Math.sin(angle)
+
+          // Réflexion : d_r = d - 2(d·n)n
+          const dot   = dx*nx + dy*ny
+          const rx    = dx - 2*dot*nx
+          const ry    = dy - 2*dot*ny
+          const reflectedAngle = Math.atan2(ry, rx)
+
+          angle  = reflectedAngle
+          rayI  *= R
           result.intersections.push({ x, y, type:'reflection' })
           break
         }
@@ -443,10 +647,31 @@ function runGeoJS(components, options = {}) {
         }
 
         case 'screen': {
-          const screenH = (obs.params?.height || 80) / scale
-          if (Math.abs(y - obs.y) <= screenH/2) {
+          const screenH      = (obs.params?.height      || 80)  / scale
+          const sensitivity  = obs.params?.sensitivity  ?? 1.0
+          const detectorType = obs.params?.detectorType || 'screen'
+
+          if (Math.abs(y - obs.y) <= screenH / 2) {
             alive = false
-            result.intersections.push({ x, y, type:'detection' })
+
+            // La sensibilité réduit l'intensité détectée
+            const detectedI = rayI * sensitivity
+
+            // Type d'écran affecte la couleur du point de détection
+            const detectionColor = {
+              'screen':     'detection',
+              'CCD':        'detection-ccd',
+              'photodiode': 'detection-pd',
+              'eye':        'detection-eye',
+            }[detectorType] || 'detection'
+
+            // On stocke l'intensité détectée pour l'affichage
+            result.intersections.push({
+              x, y,
+              type:      detectionColor,
+              intensity: detectedI,
+              wl:        rayWL,
+            })
           }
           break
         }
@@ -542,6 +767,7 @@ function runGeoJS(components, options = {}) {
 
     result.rays.push({ segments, wl:rayWL, intensity:rayI })
   }
+}
 
   // Rayons réfléchis secondaires — APRÈS la boucle principale
   for (const sec of secondaryRays) {
@@ -553,11 +779,11 @@ function runGeoJS(components, options = {}) {
       wl: sec.wl, intensity: sec.intensity, secondary:true,
     })
   }
+    // Images conjuguées — prendre la première source comme objet
+  const lenses = obstacles.filter(c => c.type === 'lens')
+  if (lenses.length > 0 && sources.length > 0) {
+    let xObj = sources[0].x, yObj = sources[0].y
 
-  // Images conjuguées
-  const lenses = obstacles.filter(c => c.type==='lens')
-  if (lenses.length>0) {
-    let xObj = source.x, yObj = source.y
     for (const lens of lenses) {
       const f = lens.params?.focalLength||50
       const d = lens.x-xObj
@@ -575,6 +801,7 @@ function runGeoJS(components, options = {}) {
   result.durationMs = performance.now()-t0
   return result
 }
+
 
 // ─── buildRays ────────────────────────────────────────────────────
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { registry } from '../../../core/plugin-api'
 
 const MODULE_COLORS = {
@@ -9,6 +9,7 @@ const MODULE_COLORS = {
   '@luxlab/spectroscopy': '#16a085',
   '@luxlab/em':           '#d35400',
 }
+
 
 function getColor(moduleId) {
   return MODULE_COLORS[moduleId] || '#7f8c8d'
@@ -194,75 +195,167 @@ export default function Sidebar() {
 
 // ─── CompItem ─────────────────────────────────────────────────────
 
-function CompItem({ comp, color, compact, onDragStart, onTooltip }) {
-  const [hover,  setHover]  = useState(false)
-  const touchTimer = useRef(null)
-  const ref        = useRef(null)
 
-  const handleMouseEnter = (e) => {
-    setHover(true)
-    if (compact) {
-      const rect = ref.current?.getBoundingClientRect()
-      if (rect) onTooltip({ label: comp.label, y: rect.top + rect.height/2 - 12 })
+// ─── Ghost element global ─────────────────────────────────────────
+// Un seul ghost pour toute l'app, créé une fois
+let ghostEl = null
+
+function getGhost() {
+  if (!ghostEl) {
+    ghostEl = document.createElement('div')
+    ghostEl.style.cssText = `
+      position: fixed;
+      pointer-events: none;
+      z-index: 9999;
+      background: var(--lb-surface, #fff);
+      border: 1.5px solid #e67e22;
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-family: system-ui;
+      color: var(--lb-text, #333);
+      box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+      display: none;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transform: translate(-50%, -50%);
+    `
+    document.body.appendChild(ghostEl)
+  }
+  return ghostEl
+}
+
+function showGhost(label, icon, x, y) {
+  const g = getGhost()
+  g.innerHTML = `<span style="font-size:14px">${icon}</span> ${label}`
+  g.style.display = 'flex'
+  g.style.left    = `${x}px`
+  g.style.top     = `${y}px`
+}
+
+function moveGhost(x, y) {
+  const g = getGhost()
+  g.style.left = `${x}px`
+  g.style.top  = `${y}px`
+}
+
+function hideGhost() {
+  const g = getGhost()
+  g.style.display = 'none'
+}
+
+// ─── CompItem ─────────────────────────────────────────────────────
+
+function CompItem({ comp, color, onDragStart, compact, onTooltip }) {
+  const [hover,    setHover]    = useState(false)
+  const [touching, setTouching] = useState(false)
+  const ref        = useRef(null)
+  const touchTimer = useRef(null)
+  const isDragging = useRef(false)
+
+  // ── Attacher onTouchMove en non-passif directement sur le DOM ──
+  // React attache les handlers touch en passif → preventDefault interdit
+  // Solution : addEventListener natif avec { passive: false }
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+
+    const onTouchMove = (e) => {
+      if (!isDragging.current) {
+        clearTimeout(touchTimer.current)
+        return
+      }
+      e.preventDefault()   // ← maintenant autorisé (non-passif)
+      const touch = e.touches[0]
+      moveGhost(touch.clientX, touch.clientY)
+      if (ref.current) ref.current.style.opacity = '0.4'
     }
-  }
-  const handleMouseLeave = () => {
-    setHover(false)
-    onTooltip(null)
-  }
+
+    // { passive: false } ← clé du fix
+    el.addEventListener('touchmove', onTouchMove, { passive: false })
+    return () => el.removeEventListener('touchmove', onTouchMove)
+  }, [])  // ← [] car isDragging est une ref (stable)
 
   const handleTouchStart = useCallback((e) => {
-    e.stopPropagation()
     touchTimer.current = setTimeout(() => {
+      isDragging.current = true
+      setTouching(true)
       window._luxlabTouchDrag = comp
-      if (ref.current) {
-        ref.current.style.opacity   = '0.5'
-        ref.current.style.transform = 'scale(0.9)'
-      }
-    }, 100)
+      const touch = e.touches[0]
+      showGhost(comp.label, comp.icon, touch.clientX, touch.clientY)
+      document.body.classList.add('luxlab-touch-dragging')
+      navigator.vibrate?.(30)
+    }, 80)
   }, [comp])
+
+  // ← Plus de handleTouchMove ici, c'est géré par useEffect ci-dessus
 
   const handleTouchEnd = useCallback((e) => {
     clearTimeout(touchTimer.current)
-    if (ref.current) {
-      ref.current.style.opacity   = '1'
-      ref.current.style.transform = 'none'
-    }
-    setTimeout(() => { window._luxlabTouchDrag = null }, 500)
-  }, [])
+    hideGhost()
+    setTouching(false)
+    document.body.classList.remove('luxlab-touch-dragging')
+    if (ref.current) ref.current.style.opacity = '1'
 
-  const handleTouchMove = useCallback(() => {
+    if (!isDragging.current) return
+    isDragging.current = false
+
+    const touch  = e.changedTouches[0]
+    const canvas = document.querySelector('[data-luxlab-canvas]')
+    if (!canvas) { window._luxlabTouchDrag = null; return }
+
+    const rect      = canvas.getBoundingClientRect()
+    const overCanvas =
+      touch.clientX >= rect.left && touch.clientX <= rect.right &&
+      touch.clientY >= rect.top  && touch.clientY <= rect.bottom
+
+    if (overCanvas) {
+      canvas.dispatchEvent(new CustomEvent('luxlab:touch-drop', {
+        detail: { comp, clientX: touch.clientX, clientY: touch.clientY },
+        bubbles: false,
+      }))
+    }
+    window._luxlabTouchDrag = null
+  }, [comp])
+
+  const handleTouchCancel = useCallback(() => {
     clearTimeout(touchTimer.current)
+    hideGhost()
+    setTouching(false)
+    isDragging.current = false
+    window._luxlabTouchDrag = null
+    document.body.classList.remove('luxlab-touch-dragging')
+    if (ref.current) ref.current.style.opacity = '1'
   }, [])
 
   if (compact) {
-    // Mode icône seul
     return (
       <div
         ref={ref}
         draggable
         onDragStart={e => onDragStart(e, comp)}
         onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
+        // ← pas de onTouchMove ici
         onTouchEnd={handleTouchEnd}
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
+        onTouchCancel={handleTouchCancel}
+        onMouseEnter={() => {
+          setHover(true)
+          const rect = ref.current?.getBoundingClientRect()
+          if (rect) onTooltip?.({ label:comp.label, y:rect.top+rect.height/2-12 })
+        }}
+        onMouseLeave={() => { setHover(false); onTooltip?.(null) }}
         title={comp.label}
         style={{
-          width:        36,
-          height:       32,
-          borderRadius: 6,
-          cursor:       'grab',
-          display:      'flex',
-          alignItems:   'center',
-          justifyContent:'center',
-          background:   hover ? `${color}18` : 'transparent',
-          border:       `1px solid ${hover ? color+'44' : 'transparent'}`,
-          marginBottom: 2,
-          transition:   'all .1s',
-          fontSize:     16,
-          touchAction:  'none',
-          userSelect:   'none',
+          width:36, height:32, borderRadius:6,
+          cursor:'grab',
+          display:'flex', alignItems:'center', justifyContent:'center',
+          background:    hover||touching ? `${color}22` : 'transparent',
+          border:        `1px solid ${hover||touching ? color+'55' : 'transparent'}`,
+          marginBottom:  2, transition:'all .1s', fontSize:16,
+          touchAction:   'none',
+          userSelect:    'none', WebkitUserSelect:'none',
+          transform:     touching ? 'scale(0.9)' : 'none',
         }}
       >
         {comp.icon}
@@ -270,30 +363,27 @@ function CompItem({ comp, color, compact, onDragStart, onTooltip }) {
     )
   }
 
-  // Mode étendu
   return (
     <div
       ref={ref}
       draggable
       onDragStart={e => onDragStart(e, comp)}
       onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
+      // ← pas de onTouchMove ici
       onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={{
-        display:      'flex',
-        alignItems:   'center',
-        gap:          8,
-        padding:      '5px 8px',
-        borderRadius: 'var(--radius-md)',
-        cursor:       'grab',
-        background:   hover ? 'var(--lb-bg)' : 'transparent',
-        border:       `1px solid ${hover ? 'var(--lb-border)' : 'transparent'}`,
-        marginBottom: 2,
-        transition:   'all .1s',
-        touchAction:  'none',
-        userSelect:   'none',
+        display:'flex', alignItems:'center', gap:8,
+        padding:'5px 8px', borderRadius:'var(--radius-md)',
+        cursor:'grab',
+        background:  hover||touching ? 'var(--lb-bg)' : 'transparent',
+        border:      `1px solid ${hover||touching ? 'var(--lb-border)' : 'transparent'}`,
+        marginBottom:2, transition:'all .1s',
+        touchAction: 'none',
+        userSelect:  'none', WebkitUserSelect:'none',
+        transform:   touching ? 'scale(0.97)' : 'none',
       }}
     >
       <div style={{
@@ -305,9 +395,8 @@ function CompItem({ comp, color, compact, onDragStart, onTooltip }) {
         {comp.icon}
       </div>
       <span style={{
-        fontSize:11,
+        fontSize:11, fontFamily:'var(--font-ui)',
         color: hover ? 'var(--lb-text)' : '#555',
-        fontFamily:'var(--font-ui)',
         whiteSpace:'nowrap',
       }}>
         {comp.label}

@@ -67,3 +67,10 @@ body {
 
 /* Sélection */
 ::selection { background: #3498db33; color: var(--lb-text); }
+
+body.luxlab-touch-dragging {
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}

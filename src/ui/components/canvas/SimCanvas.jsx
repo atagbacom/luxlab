@@ -90,6 +90,26 @@ export default function SimCanvas() {
   // ← zoom.x zoom.y pan.x pan.y dans les dépendances (pas l'objet entier)
   }, [results, isRunning, size, zoom.x, zoom.y, pan.x, pan.y, components, renderSettings])
 
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+
+    const handleTouchDrop = (e) => {
+      const { comp, clientX, clientY } = e.detail
+      const rect = container.getBoundingClientRect()
+      const x = (clientX - rect.left  - pan.x) / zoom.x
+      const y = (clientY - rect.top   - pan.y) / zoom.y
+      addComponent(comp, x, y)
+
+      // Feedback visuel
+      navigator.vibrate?.(20)
+    }
+
+    container.addEventListener('luxlab:touch-drop', handleTouchDrop)
+    return () => container.removeEventListener('luxlab:touch-drop', handleTouchDrop)
+
+  }, [pan.x, pan.y, zoom.x, zoom.y, addComponent])
+
   // ─── Simulation ───────────────────────────────────────────────────
 // Ajouter un compteur de run pour forcer le re-déclenchement
   const runCounter = useRef(0)
@@ -239,6 +259,7 @@ export default function SimCanvas() {
 
   // ─── Touch handlers ───────────────────────────────────────────────
   const handleTouchStart = useCallback((e) => {
+    document.body.classList.add('luxlab-touch-dragging')
     if (window._luxlabTouchDrag) return
     const touch = e.touches[0]
     const el    = document.elementFromPoint(touch.clientX, touch.clientY)
@@ -257,7 +278,11 @@ export default function SimCanvas() {
     }
   }, [zoom.x, zoom.y, pan, setSelected])
 
-  const handleTouchMove = useCallback((e) => {
+  useEffect(() => {
+  const el = containerRef.current
+  if (!el) return
+
+  const onMove = (e) => {
     e.preventDefault()
     const touch = e.touches[0]
     if (dragging.current) {
@@ -271,9 +296,14 @@ export default function SimCanvas() {
       const rect = containerRef.current?.getBoundingClientRect()
       if (rect) updateCursor(touch.clientX - rect.left, touch.clientY - rect.top)
     }
-  }, [zoom.x, zoom.y, pan, updateComponent, isConnected, updateCursor])
+  }
+
+  el.addEventListener('touchmove', onMove, { passive: false })
+  return () => el.removeEventListener('touchmove', onMove)
+}, [pan.x, pan.y, zoom.x, zoom.y, updateComponent, isConnected, updateCursor])
 
   const handleTouchEnd = useCallback((e) => {
+    document.body.classList.remove('luxlab-touch-dragging')
     const touch = e.changedTouches[0]
     dragging.current = null
     if (window._luxlabTouchDrag) {
@@ -296,6 +326,7 @@ export default function SimCanvas() {
   return (
     <div
       ref={containerRef}
+      data-luxlab-canvas="true"
       tabIndex={0}
       onDrop={handleDrop}
       onDragOver={e => e.preventDefault()}
@@ -305,7 +336,6 @@ export default function SimCanvas() {
       onWheel={handleWheel}
       onKeyDown={handleKeyDown}
       onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onClick={() => setSelected(null)}
       style={{
@@ -390,7 +420,7 @@ function CompNode({ comp, def, selected, onMouseDown }) {
   const isScreen = render.shape === 'screen'
   const isMirror = render.shape === 'mirror'
   const isFilter = render.shape === 'filter'
-  const isSource = render.shape === 'source'
+  //const isSource = render.shape === 'source'
 
   // Dimensions proportionnelles à l'échelle physique
   const ry      = Math.max(8,  (comp.params?.diameter || 40) / scale / 2)

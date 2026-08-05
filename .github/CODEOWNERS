@@ -1,0 +1,7 @@
+# Déclenche une demande de revue automatique sur chaque PR.
+# À l'heure actuelle le projet n'a qu'un seul mainteneur — cette règle
+# globale existe pour que le mécanisme soit déjà en place le jour où
+# un deuxième mainteneur rejoint le projet. Étendre par sous-dossier
+# (ex. packages/engine-rust/* @physicien-referent) à ce moment-là.
+
+* @angeawalabj

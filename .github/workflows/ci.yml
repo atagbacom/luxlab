@@ -8,7 +8,7 @@ on:
 
 jobs:
   build:
-    name: Build & Check
+    name: Build & test JS
     runs-on: ubuntu-latest
 
     steps:
@@ -24,6 +24,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # `npm run lint` n'est volontairement pas encore une étape CI :
+      # ~60 erreurs pré-existantes (hooks React, etc.) restent à
+      # corriger avant de pouvoir la faire bloquer les PR sans être
+      # rouge en permanence pour des raisons sans rapport avec le
+      # changement en cours.
+
+      - name: Test (Vitest)
+        run: npm run test:js
+
       - name: Build
         run: npm run build
 
@@ -34,8 +43,8 @@ jobs:
           echo "=== Taille totale ==="
           du -sh dist/
 
-  rust-check:
-    name: Check Rust Engine
+  rust:
+    name: Test & check Rust engine
     runs-on: ubuntu-latest
 
     steps:
@@ -53,10 +62,21 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            luxlab-engine/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('luxlab-engine/Cargo.lock') }}
+            packages/engine-rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('packages/engine-rust/Cargo.lock') }}
 
-      - name: Check Rust compilation
+      # cargo test tourne en natif (cf. [profile.test] dans Cargo.toml,
+      # crate-type inclut "rlib" pour ça) — c'est ce qui valide la
+      # physique elle-même, pas seulement que le code compile.
+      - name: Test (cargo test, natif)
         run: |
-          cd luxlab-engine
+          cd packages/engine-rust
+          cargo test
+
+      # Valide séparément que la cible WASM réelle compile — un crate
+      # peut passer cargo test en natif et casser sur wasm32 (features
+      # ou dépendances spécifiques à la plateforme).
+      - name: Check WASM target compiles
+        run: |
+          cd packages/engine-rust
           cargo check --target wasm32-unknown-unknown

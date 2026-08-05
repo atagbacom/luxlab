@@ -436,8 +436,9 @@ describe('checkFinalAssessment', () => {
       answer: 'interférence',
     }
     const result = checkFinalAssessment(choiceAssessment, 'INTERFÉRENCE')
-    // Comparaison insensible à la casse
-    expect(result.correct).toBe(false)   // 'INTERFÉRENCE' ≠ 'interférence' (accents)
+    // Comparaison insensible à la casse — toLowerCase() gère correctement
+    // les accents ('É'.toLowerCase() === 'é'), donc ceci doit être accepté.
+    expect(result.correct).toBe(true)
   })
 
   it('valide un choix textuel exact', () => {

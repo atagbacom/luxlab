@@ -7,52 +7,66 @@ import { describe, it, expect, vi } from 'vitest'
 
 // ─── Mock PIXI ────────────────────────────────────────────────────
 // Pixi requiert WebGL — on mocke Graphics pour les tests unitaires.
+// API Pixi v8 : fill()/stroke() s'appliquent après le tracé du chemin
+// (ComponentRenderer/FieldRenderer), setStrokeStyle()+stroke() sans
+// argument est le pattern utilisé par RayRenderer — les deux existent
+// réellement en v8, donc le mock supporte les deux.
+//
+// FIX hoisting : vi.mock() est hoisté au-dessus des imports par
+// Vitest, donc les classes qu'il référence doivent être déclarées via
+// vi.hoisted() — sinon "Cannot access before initialization".
 
-class MockGraphics {
-  calls:   string[] = []
-  cleared  = false
+const { MockGraphics, MockContainer } = vi.hoisted(() => {
+  class MockGraphics {
+    calls:   string[] = []
+    cleared  = false
 
-  clear()                            { this.cleared = true; this.calls.push('clear'); return this }
-  beginFill(color: number, a = 1)   { this.calls.push(`fill(${color},${a})`); return this }
-  endFill()                          { this.calls.push('endFill'); return this }
-  lineStyle(opts: Record<string, unknown>) {
-    this.calls.push(`line(${opts.color},${opts.width})`)
-    return this
-  }
-  setStrokeStyle(opts: Record<string, unknown>) {
-    this.calls.push(`stroke(${opts.color},${opts.width})`)
-    return this
-  }
-  moveTo(x: number, y: number) { this.calls.push(`moveTo(${x},${y})`); return this }
-  lineTo(x: number, y: number) { this.calls.push(`lineTo(${x},${y})`); return this }
-  bezierCurveTo(...args: number[]) { this.calls.push(`bezier(${args.length})`); return this }
-  roundRect(...args: number[])     { this.calls.push(`roundRect(${args.length})`); return this }
-  rect(x: number, y: number, w: number, h: number) {
-    this.calls.push(`rect(${x.toFixed(0)},${y.toFixed(0)},${w.toFixed(0)},${h.toFixed(0)})`)
-    return this
-  }
-  circle(_x: number, _y: number, r: number) {
-    this.calls.push(`circle(${r.toFixed(1)})`)
-    return this
-  }
-  arc(..._args: number[]) { this.calls.push('arc'); return this }
-  closePath()      { this.calls.push('closePath'); return this }
-  stroke()         { this.calls.push('stroke'); return this }
-  destroy()        { this.calls.push('destroy') }
+    clear()                            { this.cleared = true; this.calls.push('clear'); return this }
+    fill(opts: Record<string, unknown>) {
+      this.calls.push(`fill(${opts.color},${opts.alpha})`)
+      return this
+    }
+    setStrokeStyle(opts: Record<string, unknown>) {
+      this.calls.push(`setStrokeStyle(${opts.color},${opts.width})`)
+      return this
+    }
+    stroke(opts?: Record<string, unknown>) {
+      this.calls.push(opts ? `stroke(${opts.color},${opts.width})` : 'stroke')
+      return this
+    }
+    moveTo(x: number, y: number) { this.calls.push(`moveTo(${x},${y})`); return this }
+    lineTo(x: number, y: number) { this.calls.push(`lineTo(${x},${y})`); return this }
+    bezierCurveTo(...args: number[]) { this.calls.push(`bezier(${args.length})`); return this }
+    roundRect(...args: number[])     { this.calls.push(`roundRect(${args.length})`); return this }
+    rect(x: number, y: number, w: number, h: number) {
+      this.calls.push(`rect(${x.toFixed(0)},${y.toFixed(0)},${w.toFixed(0)},${h.toFixed(0)})`)
+      return this
+    }
+    circle(_x: number, _y: number, r: number) {
+      this.calls.push(`circle(${r.toFixed(1)})`)
+      return this
+    }
+    arc(..._args: number[]) { this.calls.push('arc'); return this }
+    closePath()      { this.calls.push('closePath'); return this }
+    destroy()        { this.calls.push('destroy') }
 
-  hasCall(pattern: string | RegExp): boolean {
-    return this.calls.some(c =>
-      typeof pattern === 'string' ? c.includes(pattern) : pattern.test(c)
-    )
+    hasCall(pattern: string | RegExp): boolean {
+      return this.calls.some(c =>
+        typeof pattern === 'string' ? c.includes(pattern) : pattern.test(c)
+      )
+    }
   }
-}
 
-class MockContainer {
-  children: MockGraphics[] = []
-  addChild(g: MockGraphics) { this.children.push(g); return g }
-  addChildAt(g: MockGraphics, i: number) { this.children.splice(i, 0, g); return g }
-  removeChildren() { this.children = [] }
-}
+  class MockContainer {
+    children: MockGraphics[] = []
+    addChild(g: MockGraphics) { this.children.push(g); return g }
+    addChildAt(g: MockGraphics, i: number) { this.children.splice(i, 0, g); return g }
+    removeChildAt(i: number) { return this.children.splice(i, 1)[0] }
+    removeChildren() { this.children = [] }
+  }
+
+  return { MockGraphics, MockContainer }
+})
 
 vi.mock('pixi.js', () => ({
   Graphics:   MockGraphics,

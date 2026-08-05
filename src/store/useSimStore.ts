@@ -1,0 +1,108 @@
+import { create } from 'zustand'
+import type { CoupledSimResult } from '../engine/types'
+
+// ─── Types ───────────────────────────────────────────────────────
+
+export interface SimComponent {
+  id:     string
+  type:   string
+  x:      number
+  y:      number
+  params: Record<string, unknown>
+}
+
+interface SimStore {
+  // Composants sur le canvas
+  components:  SimComponent[]
+  addComponent:(c: Omit<SimComponent, 'id'>) => string
+  updateComponent: (id: string, patch: Partial<SimComponent>) => void
+  removeComponent: (id: string) => void
+  clearComponents: () => void
+
+  // Sélection
+  selectedId:  string | null
+  setSelected: (id: string | null) => void
+
+  // État simulation
+  isRunning:   boolean
+  toggleSim:   () => void
+  setSim:      (v: boolean) => void
+
+  // Fidélité
+  fidelity:    'fast' | 'standard' | 'precise' | 'max'
+  setFidelity: (f: 'fast' | 'standard' | 'precise' | 'max') => void
+
+  // Résultats
+  results:     CoupledSimResult | null
+  setResults:  (r: CoupledSimResult) => void
+  clearResults:() => void
+
+  // Nom du projet
+  projectName:  string
+  setProjectName:(name: string) => void
+}
+
+// ─── ID generator ─────────────────────────────────────────────────
+
+let _counter = 0
+function genId(type: string): string {
+  return `${type}-${++_counter}-${Date.now().toString(36)}`
+}
+
+// ─── Store ──────────────────────────────────────────────────────────
+
+export const useSimStore = create<SimStore>((set) => ({
+  components:  [],
+  selectedId:  null,
+  isRunning:   false,
+  fidelity:    'standard',
+  results:     null,
+  projectName: 'Simulation sans titre',
+
+  // ── Composants ──────────────────────────────────────────────────
+
+  addComponent: (c) => {
+    const id = genId(c.type)
+    set(s => ({ components: [...s.components, { ...c, id }] }))
+    return id
+  },
+
+  updateComponent: (id, patch) => {
+    set(s => ({
+      components: s.components.map(c =>
+        c.id === id ? { ...c, ...patch,
+          params: patch.params ? { ...c.params, ...patch.params } : c.params
+        } : c
+      ),
+    }))
+  },
+
+  removeComponent: (id) => {
+    set(s => ({
+      components: s.components.filter(c => c.id !== id),
+      selectedId: s.selectedId === id ? null : s.selectedId,
+    }))
+  },
+
+  clearComponents: () => set({ components: [], selectedId: null, results: null }),
+
+  // ── Sélection ────────────────────────────────────────────────────
+
+  setSelected: (id) => set({ selectedId: id }),
+
+  // ── Simulation ───────────────────────────────────────────────────
+
+  toggleSim: () => set(s => ({ isRunning: !s.isRunning })),
+  setSim:    (v) => set({ isRunning: v }),
+
+  setFidelity: (f) => set({ fidelity: f }),
+
+  // ── Résultats ────────────────────────────────────────────────────
+
+  setResults:   (r) => set({ results: r }),
+  clearResults: ()  => set({ results: null }),
+
+  // ── Projet ───────────────────────────────────────────────────────
+
+  setProjectName: (name) => set({ projectName: name }),
+}))

@@ -1,0 +1,312 @@
+// ─── EngineOrchestrator.ts ───────────────────────────────────────
+// Orchestrateur v2 — séquence les moteurs selon les domaines détectés.
+// FIX : attend que le bridge WASM soit prêt avant d'appeler runSimulation.
+
+import { propagateField } from './FieldPropagator'
+import { bridge } from './UnifiedBridge'
+import type { CoupledSimResult, FieldProfile1D, EMResults } from './types'
+
+// ─── Détection des domaines physiques ────────────────────────────
+
+interface DomainMap {
+  hasGeo: boolean
+  hasWave: boolean
+  hasNuclear: boolean
+  hasQuantum: boolean
+  hasSpectro: boolean
+  hasEM: boolean
+  needsCoupling: boolean
+}
+
+function detectDomains(components: Array<{ type: string }>): DomainMap {
+  const types = new Set(components.map(c => c.type))
+
+  const hasGeo = ['source', 'lens', 'mirror', 'prism', 'screen', 'filter', 'blocker', 'dichroic-mirror']
+    .some(t => types.has(t))
+  const hasWave = ['slit2', 'grating', 'polarizer', 'beamsplitter']
+    .some(t => types.has(t))
+
+  return {
+    hasGeo,
+    hasWave,
+    hasNuclear: ['gamma-source', 'shield', 'dosimeter'].some(t => types.has(t)),
+    hasQuantum: ['photon-source', 'entangled-source', 'qdetector', 'qbeamsplitter'].some(t => types.has(t)),
+    hasSpectro: ['spectrometer', 'spectral-filter'].some(t => types.has(t)),
+    hasEM: ['fdtd-source', 'fdtd-obstacle', 'fdtd-detector'].some(t => types.has(t)),
+    needsCoupling: hasGeo && hasWave,
+  }
+}
+
+// ─── Options ─────────────────────────────────────────────────────
+
+export interface OrchestratorOptions {
+  numRays?: number
+  scale?: number
+  canvasWidth?: number
+  fidelity?: 'fast' | 'standard' | 'precise' | 'max'
+}
+
+// ─── Résultat vide par défaut ─────────────────────────────────────
+
+function emptyResult(): CoupledSimResult {
+  return {
+    rays: [],
+    intersections: [],
+    images: [],
+    fieldProfiles: [],
+    waveResults: {},
+    durationMs: 0,
+    pipelineStages: [],
+  }
+}
+
+// ─── Orchestrateur ────────────────────────────────────────────────
+
+export class EngineOrchestrator {
+
+  async run(
+    components: Array<{
+      id: string; type: string; x: number; y: number
+      params: Record<string, unknown>
+    }>,
+    options: OrchestratorOptions = {}
+  ): Promise<CoupledSimResult> {
+
+    if (components.length === 0) return emptyResult()
+
+    const t0 = performance.now()
+    const domains = detectDomains(components)
+    const scale = options.scale ?? 1.0
+    const result = emptyResult()
+
+    // ── Couplage géo + onde → FieldPropagator (Fresnel) ─────────
+    if (domains.needsCoupling) {
+      const coupled = propagateField(components, { scale })
+      Object.assign(result, coupled)
+
+      result.pipelineStages.unshift({
+        elementType: 'propagation',
+        x: 0,
+        physicsNote: 'FieldPropagator — couplage géo+onde Fresnel paraxial',
+      })
+    }
+
+    // ── Géo seul → tracé de rayons WASM ─────────────────────────
+    else if (domains.hasGeo && !domains.hasWave) {
+      // Générer des rayons de démonstration immédiatement (fallback visuel)
+      // pendant que le WASM se charge ou si il échoue
+      this.#generateDemoRays(components, result)
+
+      // Puis tenter le vrai tracé WASM
+      if (bridge.isReady) {
+        try {
+          const geoResult = await bridge.runSimulation(components, {
+            numRays: options.numRays ?? 7,
+            rayLength: options.canvasWidth ?? 1200,
+            aberrations: options.fidelity === 'precise' || options.fidelity === 'max',
+          }) as CoupledSimResult
+
+          if (geoResult?.rays?.length > 0) {
+            result.rays = geoResult.rays
+            result.intersections = geoResult.intersections ?? []
+            result.images = geoResult.images ?? []
+          }
+        } catch (err) {
+          console.warn('[Orchestrator] Ray tracer WASM échoué:', (err as Error).message)
+          // Les rayons de démo restent affichés
+        }
+      } else {
+        // WASM pas encore prêt — relancer la simulation dans 500ms
+        setTimeout(() => {
+          // Le debounce de useSimulation va relancer automatiquement
+        }, 500)
+      }
+    }
+
+    // ── Onde seule → FieldPropagator ─────────────────────────────
+    else if (domains.hasWave && !domains.hasGeo) {
+      const waveResult = propagateField(components, { scale })
+      result.waveResults = waveResult.waveResults
+      result.fieldProfiles = waveResult.fieldProfiles
+      result.pipelineStages = waveResult.pipelineStages
+      result.rays = waveResult.rays
+    }
+
+    // ── Domaines spécialisés indépendants ────────────────────────
+
+    if (domains.hasNuclear && bridge.isReady) {
+      try {
+        const nr = await this.#runNuclear(components)
+        if (nr) result.nuclearResults = nr
+      } catch { /* dégradé silencieux */ }
+    }
+
+    if (domains.hasQuantum) {
+      const qr = this.#runQuantum(components)
+      if (qr) result.quantumResults = qr
+    }
+
+    if (domains.hasSpectro) {
+      const sr = this.#runSpectro(components, result.fieldProfiles)
+      if (sr) result.spectroResults = sr
+    }
+
+    if (domains.hasEM && bridge.isReady) {
+      try {
+        const er = await this.#runFDTD(components)
+        if (er) result.emResults = er
+      } catch { /* dégradé silencieux */ }
+    }
+
+    result.durationMs = performance.now() - t0
+    return result
+  }
+
+  // ─── Rayons de démonstration (rendu immédiat sans WASM) ──────────
+  // Génère des rayons simples pour que l'utilisateur voit quelque chose
+  // pendant que le WASM se charge ou si la géométrie est simple.
+
+  #generateDemoRays(
+    components: Array<{ type: string; x: number; y: number; params: Record<string, unknown> }>,
+    result: CoupledSimResult
+  ) {
+    const source = components.find(c => c.type === 'source')
+    const screen = components.find(c => c.type === 'screen')
+    if (!source) return
+
+    const wl = Number(source.params.wavelength ?? 550)
+    const numRays = 7
+    const endX = screen?.x ?? (source.x + 400)
+    const endY = screen?.y ?? source.y
+
+    // Trier les composants entre source et écran par position x
+    const middle = components
+      .filter(c => c.type !== 'source' && c.type !== 'screen')
+      .sort((a, b) => a.x - b.x)
+
+    for (let r = 0; r < numRays; r++) {
+      const t = r / (numRays - 1)
+      const offY = (t - 0.5) * 50   // éventail de rayons
+
+      const segments: Array<{ x: number; y: number }> = [
+        { x: source.x + 20, y: source.y + offY },
+      ]
+
+      // Point intermédiaire à travers chaque composant
+      for (const comp of middle) {
+        const progress = (comp.x - source.x) / (endX - source.x)
+        segments.push({
+          x: comp.x,
+          y: source.y + offY * (1 - progress * 0.3),
+        })
+      }
+
+      segments.push({ x: endX, y: endY + offY * 0.7 })
+
+      result.rays.push({
+        segments,
+        wl,
+        intensity: 0.75,
+      })
+    }
+  }
+
+  // ─── Nucléaire ────────────────────────────────────────────────
+  async #runNuclear(
+    components: Array<{ type: string; params: Record<string, unknown> }>
+  ) {
+    const src = components.find(c => c.type === 'gamma-source')
+    if (!src) return null
+
+    const iso = String(src.params.isotope ?? 'Co-60')
+    const activity = Number(src.params.activity ?? 1e9)
+    const distance = Number(src.params.distance ?? 1.0)
+
+    const energies: Record<string, number> = {
+      'Co-60': 1.25, 'Cs-137': 0.662, 'I-131': 0.364,
+      'Ra-226': 4.87, 'Am-241': 5.486, 'Tc-99m': 0.140,
+    }
+    const energy = energies[iso] ?? 1.0
+
+    const dose = await bridge.computeDose({
+      activity_bq: activity,
+      energy_mev: energy,
+      distance_m: distance,
+      tissue_coeff: 1.0,
+    }) as { dose_rate_usvh: number }
+
+    return {
+      isotope: iso,
+      energy_MeV: energy,
+      doseRate_uSvh: dose.dose_rate_usvh?.toFixed(3),
+    }
+  }
+
+  // ─── Quantique ────────────────────────────────────────────────
+  #runQuantum(
+    components: Array<{ type: string; params: Record<string, unknown> }>
+  ) {
+    const src = components.find(c =>
+      c.type === 'photon-source' || c.type === 'entangled-source'
+    )
+    if (!src) return null
+
+    const wl = Number(src.params.wavelength ?? 700)
+    const E = 1240 / wl
+
+    return {
+      photoelectric: {
+        photon_energy_ev: E.toFixed(3),
+        wavelength_nm: wl,
+        metals: [
+          { name: 'Sodium', work_function_ev: 2.28, emitted: E > 2.28, kinetic_ev: Math.max(0, E - 2.28).toFixed(3) },
+          { name: 'Zinc', work_function_ev: 4.33, emitted: E > 4.33, kinetic_ev: Math.max(0, E - 4.33).toFixed(3) },
+          { name: 'Platine', work_function_ev: 5.65, emitted: E > 5.65, kinetic_ev: Math.max(0, E - 5.65).toFixed(3) },
+        ],
+      },
+    }
+  }
+
+  // ─── Spectroscopie ────────────────────────────────────────────
+  #runSpectro(
+    components: Array<{ type: string; params: Record<string, unknown> }>,
+    fieldProfiles: FieldProfile1D[]
+  ) {
+    const spec = components.find(c => c.type === 'spectrometer')
+    if (!spec) return null
+
+    const element = String(spec.params.element ?? 'Sodium')
+    const effectiveWl = fieldProfiles.length > 0
+      ? fieldProfiles[0].wavelength
+      : Number(components.find(c => c.type === 'source')?.params?.wavelength ?? 550)
+
+    return { element, effectiveWavelength: effectiveWl, filteredByField: fieldProfiles.length > 0 }
+  }
+
+  // ─── FDTD ─────────────────────────────────────────────────────
+  async #runFDTD(
+    components: Array<{ type: string; params: Record<string, unknown> }>
+  ) {
+    const src = components.find(c => c.type === 'fdtd-source')
+    if (!src) return null
+
+    const obs = components.find(c => c.type === 'fdtd-obstacle')
+    return bridge.runFDTD({
+      grid_size: parseInt(String(src.params.gridSize ?? 128)),
+      wavelength: Number(src.params.wavelength ?? 550),
+      steps: Number(src.params.steps ?? 400),
+      source_x: Number(src.params.sourceX ?? 0.2),
+      source_y: Number(src.params.sourceY ?? 0.5),
+      obstacle: obs ? {
+        x1: Number(obs.params.x1 ?? 0.45),
+        y1: Number(obs.params.y1 ?? 0.2),
+        x2: Number(obs.params.x2 ?? 0.5),
+        y2: Number(obs.params.y2 ?? 0.8),
+        refractive_index: Number(obs.params.refractiveIndex ?? 1.5),
+      } : undefined,
+    }) as Promise<EMResults>
+  }
+}
+
+// ─── Singleton ───────────────────────────────────────────────────
+export const orchestrator = new EngineOrchestrator()

@@ -1,0 +1,59 @@
+[package]
+name        = "luxlab_engine"
+version     = "0.4.0"
+edition     = "2021"
+description = "Moteur physique LuxLab — optique, nucléaire, quantique, spectroscopie, FDTD"
+license     = "MIT"
+
+# wasm-pack nécessite crate-type = ["cdylib"] pour générer le .wasm
+# "rlib" est ajouté pour pouvoir lancer `cargo test` sans WASM target
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# ─── Dépendances runtime ──────────────────────────────────────────
+
+[dependencies]
+
+# Liaison Rust ↔ JavaScript via WebAssembly
+wasm-bindgen = "0.2"
+
+# Sérialisation / Désérialisation JSON (entrée/sortie des fonctions WASM)
+serde      = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+# Messages d'erreur Rust lisibles dans la console navigateur
+# Activé via feature "console_error_panic_hook" dans lib.rs
+console_error_panic_hook = { version = "0.1", optional = true }
+
+# ─── Feature flags ────────────────────────────────────────────────
+
+[features]
+default = ["console_error_panic_hook"]
+
+# ─── Profils de build ─────────────────────────────────────────────
+
+[profile.release]
+# Optimisation maximale pour réduire la taille du .wasm
+opt-level     = 3
+lto           = true      # Link-Time Optimization — réduit la taille de ~30%
+codegen-units = 1         # Un seul CGU pour LTO inter-modules
+panic         = "abort"   # Pas de stack unwinding en WASM (réduit la taille)
+strip         = true      # Supprimer les symboles de debug
+
+[profile.dev]
+# Build rapide pour le développement
+opt-level = 0
+debug     = true
+
+[profile.test]
+# Compilé en mode natif (pas WASM) pour `cargo test`
+opt-level = 0
+debug     = true
+# ─── wasm-pack ─────────────────────────────────────────────────────
+# wasm-opt embarqué par wasm-pack échoue sur ce toolchain (erreur de
+# validation "Bulk memory operations require bulk memory") — désactivé
+# le temps de fixer la version de wasm-opt utilisée. LTO+strip dans
+# [profile.release] ci-dessus restent actifs et font l'essentiel du
+# travail de réduction de taille.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

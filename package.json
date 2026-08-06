@@ -11,7 +11,8 @@
     "test": "npm run test:js && npm run test:rust",
     "test:js": "vitest run",
     "test:rust": "cd packages/engine-rust && cargo test",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "build:wasm": "cd packages/engine-rust && wasm-pack build --target web --out-dir ../../src/wasm --release"
   },
   "dependencies": {
     "jspdf": "^4.2.1",

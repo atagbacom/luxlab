@@ -1,0 +1,51 @@
+# Exemple de configuration Apache pour un déploiement intranet
+# (ex. UNSTIM, NAS local, Raspberry Pi) — sert le contenu de dist/
+# à la racine du VirtualHost, sans serveur applicatif.
+#
+# À copier vers .htaccess (ou l'équivalent <Directory> de la config
+# du site) après avoir déployé le contenu de dist/. Adapter les
+# chemins si LuxLab n'est pas servi à la racine du domaine.
+#
+# Modules Apache requis : headers, rewrite
+#   sudo a2enmod headers rewrite && sudo systemctl restart apache2
+#   apache2ctl -M | grep headers   # doit lister headers_module
+
+<IfModule mod_headers.c>
+  # Obligatoires pour que SharedArrayBuffer et le WASM streaming
+  # fonctionnent — sans eux le moteur physique tourne en fallback JS
+  # dégradé sans que rien ne le signale visuellement.
+  Header always set Cross-Origin-Opener-Policy "same-origin"
+  Header always set Cross-Origin-Embedder-Policy "require-corp"
+
+  # Assets hashés par Vite (immutables) — cache long
+  <FilesMatch "\.(js|css|wasm)$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+
+  # index.html est le point d'entrée SPA — jamais mis en cache
+  <FilesMatch "^index\.html$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_mime.c>
+  # Sans ce type MIME explicite, certains Apache servent le .wasm en
+  # application/octet-stream et le navigateur refuse de l'instancier.
+  AddType application/wasm .wasm
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  # Routing SPA — toute route inconnue retombe sur index.html
+  RewriteEngine On
+  RewriteBase /
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>
+
+# Vérification post-déploiement (DevTools sur le poste étudiant) :
+#   1. Network → luxlab_engine_bg.wasm → 200 (pas 404)
+#   2. Network → luxlab_engine_bg.wasm → Content-Type: application/wasm
+#   3. Response Headers → cross-origin-opener-policy: same-origin
+#   4. Console → window.luxBridge.status === 'ready'

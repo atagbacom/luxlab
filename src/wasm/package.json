@@ -1,11 +1,9 @@
 {
-  "name": "luxlab-engine",
+  "name": "luxlab_engine",
   "type": "module",
-  "collaborators": [
-    "LuxLab"
-  ],
-  "description": "LuxLab physics engine — compiled to WebAssembly",
-  "version": "0.1.0",
+  "description": "Moteur physique LuxLab — optique, nucléaire, quantique, spectroscopie, FDTD",
+  "version": "0.4.0",
+  "license": "MIT",
   "files": [
     "luxlab_engine_bg.wasm",
     "luxlab_engine.js",

@@ -15,7 +15,7 @@ const plugin = new LuxPlugin({
 
 plugin.addComponent({
   type:'photon-source', label:'Source photon unique',
-  icon:'ψ', moduleId:'@luxlab/quantum', category:'Sources quantiques',
+  icon:'ψ', moduleId:'@luxlab/quantum', category:'Sources quantiques', level:'research',
   defaultParams: {
     wavelength: 700, emissionRate: 1000, purity: 1.0,
   },
@@ -30,7 +30,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'entangled-source', label:'Source intriquée',
-  icon:'⊗', moduleId:'@luxlab/quantum', category:'Sources quantiques',
+  icon:'⊗', moduleId:'@luxlab/quantum', category:'Sources quantiques', level:'research',
   defaultParams: {
     wavelength1:810, wavelength2:810,
     entanglementType:'polarization',
@@ -49,7 +49,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'qdetector', label:'Détecteur quantique',
-  icon:'⬡', moduleId:'@luxlab/quantum', category:'Détecteurs',
+  icon:'⬡', moduleId:'@luxlab/quantum', category:'Détecteurs', level:'research',
   defaultParams: {
     efficiency:0.9, darkCountRate:100, deadTime:50,
   },
@@ -64,7 +64,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'qbeamsplitter', label:'Séparateur quantique',
-  icon:'⊡', moduleId:'@luxlab/quantum', category:'Éléments quantiques',
+  icon:'⊡', moduleId:'@luxlab/quantum', category:'Éléments quantiques', level:'research',
   defaultParams: { ratio:0.5 },
   paramsDef: [
     { key:'ratio', label:'Ratio R/T', type:'range', min:0.1, max:0.9, step:0.05 },
@@ -74,93 +74,6 @@ plugin.addComponent({
 })
 
 // ─── Moteur quantique ────────────────────────────────────────────
-
-plugin.addEngine({
-  id:   '@luxlab/quantum/engine',
-  name: 'Moteur Optique Quantique',
-
-  canHandle: (components) =>
-    components.some(c =>
-      ['photon-source','entangled-source','qdetector','qbeamsplitter'].includes(c.type)
-    ),
-
-  run: (components, options) => {
-    const result = {
-      rays:[], intersections:[], images:[],
-      waveResults: {}, quantumResults: {},
-      durationMs: 0,
-    }
-    const t0 = performance.now()
-
-    const source = components.find(c =>
-      c.type === 'photon-source' || c.type === 'entangled-source'
-    )
-    if (!source) { result.durationMs = performance.now()-t0; return result }
-
-    const wl        = source.params?.wavelength || 700
-    const detectors = components.filter(c => c.type === 'qdetector')
-    const bss       = components.filter(c => c.type === 'qbeamsplitter')
-
-    // ── Effet photoélectrique ──────────────────────────────────────
-    result.quantumResults.photoelectric = computePhotoelectric(wl)
-
-    // ── Loi de Malus (polariseurs dans le chemin) ──────────────────
-    const polarizers = components
-      .filter(c => c.type === 'polarizer')
-      .sort((a,b) => a.x - b.x)
-
-    if (polarizers.length >= 2) {
-      const theta = (polarizers[1].params?.angle - polarizers[0].params?.angle)
-        * Math.PI / 180
-      result.quantumResults.malusTransmittance =
-        Math.pow(Math.cos(theta), 2)
-    }
-
-    // ── Schrödinger 1D — particule dans une boîte ─────────────────
-    result.quantumResults.schrodinger = computeParticleInBox(wl)
-
-    // ── Corrélation de Bell ────────────────────────────────────────
-    if (source.type === 'entangled-source' && detectors.length >= 2) {
-      result.quantumResults.bellCorrelation = computeBell()
-    }
-
-    // ── Rayons représentatifs ─────────────────────────────────────
-    // Quelques rayons pour montrer le chemin optique
-    if (source) {
-      const numRays = options.numRays || 3
-      for (let i = 0; i < numRays; i++) {
-        const offset = (i - Math.floor(numRays/2)) * 20
-        result.rays.push({
-          segments:[
-            { x:source.x+25, y:source.y+offset },
-            { x:1200,         y:source.y+offset },
-          ],
-          wl, intensity:0.4,
-        })
-      }
-    }
-
-    result.durationMs = performance.now() - t0
-    return result
-  },
-
-  renderResult: (ctx2d, result) => {
-    if (!result?.rays) return
-    for (const ray of result.rays) {
-      ctx2d.strokeStyle = '#8e44ad'
-      ctx2d.lineWidth   = 1
-      ctx2d.globalAlpha = 0.5
-      ctx2d.setLineDash([4, 4])
-      ctx2d.beginPath()
-      ray.segments.forEach((pt, i) =>
-        i===0 ? ctx2d.moveTo(pt.x,pt.y) : ctx2d.lineTo(pt.x,pt.y)
-      )
-      ctx2d.stroke()
-      ctx2d.setLineDash([])
-    }
-    ctx2d.globalAlpha = 1
-  },
-})
 
 plugin.addPanel({
   id:'@luxlab/quantum/results', title:'Quantique',

@@ -18,7 +18,7 @@ plugin.addComponent({
   label:    'Fentes de Young',
   icon:     '⫿',
   moduleId: '@luxlab/wave-optics',
-  category: 'Interférences',
+  category: 'Interférences', level: 'beginner',
   defaultParams: {
     separation:     0.5,
     slitWidth:      0.1,
@@ -53,7 +53,7 @@ plugin.addComponent({
   label:    'Réseau de diffraction',
   icon:     '|||',
   moduleId: '@luxlab/wave-optics',
-  category: 'Diffraction',
+  category: 'Diffraction', level: 'l2',
   defaultParams: {
     spacing:    600,
     maxOrder:   3,
@@ -81,7 +81,7 @@ plugin.addComponent({
   label:    'Polariseur',
   icon:     '↕',
   moduleId: '@luxlab/wave-optics',
-  category: 'Polarisation',
+  category: 'Polarisation', level: 'l2',
   defaultParams: {
     angle:         0,
     transmittance: 1.0,
@@ -110,7 +110,7 @@ plugin.addComponent({
   label:    'Séparateur de faisceau',
   icon:     '⊡',
   moduleId: '@luxlab/wave-optics',
-  category: 'Interférences',
+  category: 'Interférences', level: 'l2',
   defaultParams: {
     ratio: 0.5,
   },
@@ -130,175 +130,6 @@ plugin.addComponent({
 })
 
 // ─── Moteur ondulatoire (JS pur en attendant WASM) ────────────────
-
-plugin.addEngine({
-  id:   '@luxlab/wave-optics/engine',
-  name: 'Moteur Ondulatoire',
-
-  canHandle: (components) =>
-    components.some(c => ['slit2','grating','polarizer','beamsplitter'].includes(c.type)),
-
-  run: async (components, options) => {
-    const result = {
-      rays:[], intersections:[], images:[],
-      waveResults:{}, durationMs:0,
-    }
-    const t0 = performance.now()
-
-    // Plusieurs sources possibles
-    const sources = components.filter(c => c.type === 'source')
-    if (sources.length === 0) return result
-
-    const wl = sources[0].params?.wavelength || 550
-
-    const slit       = components.find(c => c.type === 'slit2')
-    const grating    = components.find(c => c.type === 'grating')
-    const polarizers = components.filter(c => c.type === 'polarizer')
-    const screen     = components.find(c => c.type === 'screen')
-
-    // ── Young / fentes de Young ──────────────────────────────────
-    if (slit) {
-      try {
-        const { bridge } = await import('../../../core/SimulationBridge.js')
-        if (bridge.isReady) {
-          const r = await bridge.computeYoung({
-            wavelength:      wl,
-            slit_separation: slit.params?.separation     || 0.5,
-            slit_width:      slit.params?.slitWidth      || 0.1,
-            screen_distance: slit.params?.screenDistance || 300,
-            half_height:     12,
-            steps:           500,
-          })
-          result.waveResults.youngProfile = r.profile.map(p => ({ y:p.y, I:p.i ?? p.I ?? 0 }))
-          result.waveResults.interfrange  = r.interfrange
-          result.waveResults.maxOrder     = r.max_order
-        } else {
-          throw new Error('WASM not ready')
-        }
-      } catch {
-        result.waveResults.youngProfile = computeYoungJS({
-          wl,
-          d: slit.params?.separation     || 0.5,
-          a: slit.params?.slitWidth      || 0.1,
-          D: slit.params?.screenDistance || 300,
-        })
-        result.waveResults.interfrange = (wl*1e-6 * (slit.params?.screenDistance||300))
-          / (slit.params?.separation || 0.5)
-      }
-    }
-
-    // ── Réseau de diffraction ────────────────────────────────────
-    if (grating) {
-      try {
-        const { bridge } = await import('../../../core/SimulationBridge.js')
-        if (bridge.isReady) {
-          const r = await bridge.computeGrating({
-            wavelength: wl,
-            spacing_nm: 1e6 / (grating.params?.spacing || 600),
-            max_order:  grating.params?.maxOrder || 3,
-          })
-          result.waveResults.gratingMaxima = r.map(m => ({ order:m.order, angle:m.angle }))
-        } else {
-          throw new Error('WASM not ready')
-        }
-      } catch {
-        result.waveResults.gratingMaxima = computeGratingJS(wl, grating.params)
-      }
-    }
-
-    // ── Polariseurs — Loi de Malus ───────────────────────────────
-    if (polarizers.length >= 1) {
-      let I = sources[0]?.params?.intensity || 1.0
-      const steps = []
-
-      // Premier polariseur : I0/2 si lumière non polarisée
-      const firstAngle = polarizers[0].params?.angle || 0
-      I = sources[0]?.params?.polarization === 'linear'
-        ? I * (polarizers[0].params?.transmittance || 1.0)
-        : I * 0.5 * (polarizers[0].params?.transmittance || 1.0)
-
-      steps.push({ angle: firstAngle, I })
-
-      // Polariseurs suivants : loi de Malus
-      for (let i = 1; i < polarizers.length; i++) {
-        const a1    = polarizers[i-1].params?.angle || 0
-        const a2    = polarizers[i].params?.angle   || 0
-        const theta = (a2 - a1) * Math.PI / 180
-        const T     = polarizers[i].params?.transmittance || 1.0
-        I = I * Math.cos(theta)**2 * T
-        steps.push({ angle: a2, I })
-      }
-
-      result.waveResults.malusSteps    = steps
-      result.waveResults.malusFinal    = I
-      result.waveResults.malusAngle    = polarizers.length >= 2
-        ? Math.abs((polarizers[polarizers.length-1].params?.angle||0) - (polarizers[0].params?.angle||0))
-        : 0
-
-      // Rayons colorés selon l'intensité transmise
-      for (const source of sources) {
-        const ox = source.x + 22
-        const oy = source.y
-        const numRays = options?.numRays || 5
-        for (let i = 0; i < numRays; i++) {
-          const t    = numRays > 1 ? i/(numRays-1) : 0.5
-          const offY = (t-0.5) * 40
-          result.rays.push({
-            segments: [{ x:ox, y:oy+offY }, { x:ox+600, y:oy+offY }],
-            wl,
-            intensity: I,
-          })
-        }
-      }
-    }
-
-    // ── Dessin des rayons incidents (sans polariseurs ni fentes) ──
-    if (!slit && !grating && polarizers.length === 0) {
-      for (const source of sources) {
-        const ox = source.x + 22
-        const oy = source.y
-        result.rays.push({
-          segments: [{ x:ox, y:oy }, { x:ox+600, y:oy }],
-          wl, intensity: source.params?.intensity || 1.0,
-        })
-      }
-    }
-
-    // ── Position de l'écran pour le profil Young ─────────────────
-    if (screen) {
-      result.waveResults.screenX = screen.x
-      result.waveResults.screenY = screen.y
-      result.waveResults.screenH = screen.params?.height || 80
-    }
-
-    result.durationMs = performance.now() - t0
-    return result
-  },
-
-  // Le profil Young est dessiné par interferenceRenderer — rien ici
-  renderResult: (ctx2d, result, options) => {
-    if (!result?.rays?.length) return
-
-    const { wavelengthToCSS } = options || {}
-    const rs = options?.renderSettings || { cie:true, glow:true, glowBlur:4 }
-
-    for (const ray of result.rays) {
-      // Import inline pour éviter les dépendances circulaires
-      const color = `hsl(${Math.round(((ray.wl-380)/400)*270)},80%,50%)`
-      ctx2d.strokeStyle = color
-      ctx2d.lineWidth   = 1.2
-      ctx2d.globalAlpha = Math.min(0.9, 0.2 + (ray.intensity||1)*0.7)
-      if (rs.glow) { ctx2d.shadowColor = color; ctx2d.shadowBlur = rs.glowBlur||4 }
-
-      ctx2d.beginPath()
-      ray.segments.forEach((pt,i) =>
-        i===0 ? ctx2d.moveTo(pt.x,pt.y) : ctx2d.lineTo(pt.x,pt.y)
-      )
-      ctx2d.stroke()
-      ctx2d.shadowBlur = 0; ctx2d.globalAlpha = 1
-    }
-  },
-})
 
 // ─── Calculs JS pur ───────────────────────────────────────────────
 

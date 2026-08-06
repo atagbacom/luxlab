@@ -16,7 +16,7 @@ plugin.addComponent({
   label:    'Source EM',
   icon:     '〜',
   moduleId: '@luxlab/em',
-  category: 'Électromagnétisme',
+  category: 'Électromagnétisme', level: 'research',
   defaultParams: {
     wavelength: 550,
     gridSize:   128,
@@ -47,7 +47,7 @@ plugin.addComponent({
   label:    'Obstacle EM',
   icon:     '⬛',
   moduleId: '@luxlab/em',
-  category: 'Électromagnétisme',
+  category: 'Électromagnétisme', level: 'research',
   defaultParams: {
     x1: 0.45, y1: 0.2, x2: 0.5, y2: 0.8,
     refractiveIndex: 1.5,
@@ -69,7 +69,7 @@ plugin.addComponent({
   label:    'Détecteur EM',
   icon:     '▣',
   moduleId: '@luxlab/em',
-  category: 'Électromagnétisme',
+  category: 'Électromagnétisme', level: 'research',
   defaultParams: { detX: 0.8, detY: 0.5 },
   paramsDef: [
     { key:'detX', label:'X (0-1)', type:'range', min:0.1, max:0.9, step:0.05 },
@@ -77,66 +77,6 @@ plugin.addComponent({
   ],
   simulate: (p) => ({ type:'fdtd-detector', x:p.detX, y:p.detY }),
   render:   ()  => ({ shape:'rect', color:'#d35400', icon:'▣' }),
-})
-
-plugin.addEngine({
-  id:   '@luxlab/em/engine',
-  name: 'Moteur FDTD',
-
-  // Ne prend en charge QUE les composants EM — pas les composants geo
-  canHandle: (components) =>
-    components.some(c => c.type === 'fdtd-source')
-    && !components.some(c => c.type === 'source'),
-
-
-  run: async (components, options) => {
-    const result = {
-      rays:[], intersections:[], images:[],
-      emResults: null, durationMs:0,
-    }
-
-    const src = components.find(c => c.type === 'fdtd-source')
-    if (!src) return result
-
-    const obs = components.find(c => c.type === 'fdtd-obstacle')
-
-    const params = {
-      grid_size:  parseInt(src.params?.gridSize) || 128,
-      wavelength: src.params?.wavelength || 550,
-      steps:      src.params?.steps      || 400,
-      source_x:   src.params?.sourceX    || 0.2,
-      source_y:   src.params?.sourceY    || 0.5,
-      obstacle:   obs ? {
-        x1: obs.params?.x1 || 0.45,
-        y1: obs.params?.y1 || 0.2,
-        x2: obs.params?.x2 || 0.5,
-        y2: obs.params?.y2 || 0.8,
-        refractive_index: obs.params?.refractiveIndex || 1.5,
-      } : null,
-    }
-
-    try {
-      const { bridge } = await import('../../../core/SimulationBridge.js')
-      if (bridge.isReady) {
-        console.log('[EM] Lancement FDTD via WASM...')
-        const fdtdResult = await bridge.runFDTD(params)
-        console.log('[EM] FDTD terminé:', fdtdResult.duration_ms?.toFixed(1), 'ms')
-        result.emResults  = fdtdResult
-        result.durationMs = fdtdResult.duration_ms || 0
-        return result
-      }
-    } catch (err) {
-      console.warn('[EM] WASM échoué, fallback JS:', err.message)
-    }
-
-    // Fallback JS
-    console.log('[EM] Fallback JS FDTD...')
-    result.emResults  = runFDTDFallback(params)
-    result.durationMs = result.emResults.duration_ms
-    return result
-  },
-
-  renderResult: () => {},
 })
 
 plugin.addPanel({

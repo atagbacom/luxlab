@@ -25,7 +25,7 @@ function sourceIcon(sourceType) {
 
 plugin.addComponent({
   type:'source', label:'Source lumineuse', icon:'✦',
-  moduleId:'@luxlab/geo-optics', category:'Sources',
+  moduleId:'@luxlab/geo-optics', category:'Sources', level:'beginner',
   defaultParams: {
     wavelength:550, intensity:1.0, sourceType:'parallel',
     coherence:'high', polarization:'none', beamDiameter:60,
@@ -63,7 +63,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'lens', label:'Lentille mince', icon:'◎',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'beginner',
   defaultParams: { focalLength:50, diameter:40, material:'BK7', coating:'none' },
   paramsDef: [
     { key:'focalLength', label:'Distance focale (mm)', type:'range', min:-500, max:500, step:1 },
@@ -77,7 +77,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'mirror', label:'Miroir plan', icon:'⌒',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'beginner',
   defaultParams: { angle:45, reflectance:0.98, coating:'aluminium' },
   paramsDef: [
     { key:'angle',       label:'Angle (°)',    type:'range', min:0,   max:90,  step:0.5 },
@@ -95,7 +95,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'prism', label:'Prisme', icon:'▽',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'beginner',
   defaultParams: { apexAngle:60, material:'BK7', orientation:0 },
   paramsDef: [
     { key:'apexAngle',   label:'Angle sommet (°)', type:'range', min:10, max:90,  step:1 },
@@ -108,7 +108,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'screen', label:'Écran / Détecteur', icon:'▪',
-  moduleId:'@luxlab/geo-optics', category:'Détecteurs',
+  moduleId:'@luxlab/geo-optics', category:'Détecteurs', level:'beginner',
   defaultParams: { height:80, sensitivity:1.0, detectorType:'screen' },
   paramsDef: [
     { key:'height',       label:'Hauteur (mm)',  type:'range', min:10, max:300, step:5 },
@@ -121,7 +121,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'filter', label:'Filtre spectral', icon:'▨',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'beginner',
   defaultParams: { centerWL:550, bandwidth:50, transmittance:1.0 },
   paramsDef: [
     { key:'centerWL',      label:'λ centrale (nm)',       type:'range', min:380, max:780, step:1 },
@@ -134,7 +134,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'blocker', label:'Obstacle opaque', icon:'▬',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'beginner',
   defaultParams: { shape:'rectangle', width:10, height:60, radius:30, angle:0, reflective:false, refractiveIndex:1.0 },
   paramsDef: [
     { key:'shape',            label:'Forme',           type:'select', options:['rectangle','circle','line'] },
@@ -156,7 +156,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'dichroic-mirror', label:'Miroir dichroïque', icon:'◈',
-  moduleId:'@luxlab/geo-optics', category:'Éléments optiques',
+  moduleId:'@luxlab/geo-optics', category:'Éléments optiques', level:'l2',
   defaultParams: { cutoffWL:550, mode:'reflects-below', angle:45, sharpness:20 },
   paramsDef: [
     { key:'cutoffWL',  label:'λ de coupure (nm)',   type:'range', min:400, max:700, step:5 },
@@ -178,76 +178,6 @@ render: (props) => ({
 })
 
 // ─── Moteur physique ──────────────────────────────────────────────
-
-plugin.addEngine({
-  id:   '@luxlab/geo-optics/engine',
-  name: 'Ray Tracer Géométrique (WASM)',
-
-  canHandle: (components) =>
-    components.some(c =>
-      ['source','lens','mirror','prism','screen','blocker','filter','dichroic-mirror'].includes(c.type)
-    ),
-
-  run: async (components, options) => {
-    try {
-      const { bridge } = await import('../../../core/SimulationBridge.js')
-      if (bridge.isReady) return await bridge.runSimulation(components, options)
-    } catch { /* fallback */ }
-    return runGeoJS(components, options)
-  },
-
-  renderResult: (ctx2d, result, options) => {
-    if (!result?.rays) return
-    const rs = options?.renderSettings || { cie:true, glow:true, hdr:false, glowBlur:4 }
-
-    for (const ray of result.rays) {
-      const color     = rs.cie ? wavelengthToCSS(ray.wl) : wavelengthToCSSFast(ray.wl)
-      const intensity = ray.intensity ?? 1.0
-
-      ctx2d.strokeStyle = color
-      ctx2d.lineWidth   = ray.secondary ? 0.8 : 1.3
-      ctx2d.globalAlpha = Math.min(0.9, 0.3 + intensity * 0.6)
-
-      if (ray.secondary) ctx2d.setLineDash([4, 3])
-      if (rs.glow && !ray.secondary) {
-        ctx2d.shadowColor = color
-        ctx2d.shadowBlur  = rs.glowBlur ?? 4
-      }
-
-      ctx2d.beginPath()
-      ray.segments.forEach((pt, i) =>
-        i === 0 ? ctx2d.moveTo(pt.x, pt.y) : ctx2d.lineTo(pt.x, pt.y)
-      )
-      ctx2d.stroke()
-      ctx2d.setLineDash([])
-      ctx2d.shadowBlur  = 0
-      ctx2d.globalAlpha = 1
-    }
-
-    const ptColors = {
-      refraction:'#2980b9', reflection:'#e67e22', dispersion:'#8e44ad',
-      detection:'#27ae60', blocked:'#e74c3c',
-    }
-    for (const pt of (result.intersections || [])) {
-      ctx2d.beginPath()
-      ctx2d.arc(pt.x, pt.y, 3, 0, Math.PI*2)
-      ctx2d.fillStyle = ptColors[pt.type] || '#7f8c8d'
-      ctx2d.fill()
-    }
-    for (const img of (result.images || [])) {
-      ctx2d.beginPath()
-      ctx2d.arc(img.x, img.y, 5, 0, Math.PI*2)
-      ctx2d.strokeStyle = img.real ? '#27ae60' : '#f39c12'
-      ctx2d.lineWidth   = 1.5
-      ctx2d.setLineDash(img.real ? [] : [4, 3])
-      ctx2d.stroke()
-      ctx2d.setLineDash([])
-      ctx2d.fillStyle = '#7f8c8d'
-      ctx2d.font      = '9px Courier New'
-      ctx2d.fillText(`m=${img.magnification.toFixed(2)}`, img.x+8, img.y-5)
-    }
-  },
-})
 
 // ─── Panel, Templates, Expériences, i18n, Settings ───────────────
 

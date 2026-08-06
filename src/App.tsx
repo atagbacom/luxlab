@@ -61,14 +61,14 @@ export const App: React.FC = () => {
   } = useAppStore()
 
   const { components, results, isRunning } = useSimStore()
-  const { activeExperience } = useExperienceStore()
+  const { activeExperience, startExperience } = useExperienceStore()
   const { measurements } = useMeasureStore()
 
   // ── Engine ───────────────────────────────────────────────────
   useSimulation()
 
   // ── Registry plugins ─────────────────────────────────────────
-  const { componentDefs } = useRegistry()
+  const { componentDefs, experiences } = useRegistry()
 
   // ── WASM status ───────────────────────────────────────────────
   useEffect(() => {
@@ -150,7 +150,7 @@ export const App: React.FC = () => {
         <div style={styles.contentMobile}>
           <Suspense fallback={<Loader />}>
             {mobileTab === 'components' && (
-              <Sidebar components={componentDefs} onDragStart={() => { }} />
+              <Sidebar components={componentDefs} experiences={experiences} onStartExperience={startExperience} onDragStart={() => { }} />
             )}
             {mobileTab === 'canvas' && <PixiCanvas />}
             {mobileTab === 'results' && (
@@ -195,7 +195,7 @@ export const App: React.FC = () => {
       <div style={styles.body}>
         {sidebarOpen && (
           <Suspense fallback={<Loader label="Composants…" />}>
-            <Sidebar components={componentDefs} onDragStart={() => { }} />
+            <Sidebar components={componentDefs} experiences={experiences} onStartExperience={startExperience} onDragStart={() => { }} />
           </Suspense>
         )}
 

@@ -31,7 +31,7 @@ const MATERIALS = {
 
 plugin.addComponent({
   type:'gamma-source', label:'Source radioactive',
-  icon:'☢', moduleId:'@luxlab/nuclear', category:'Sources nucléaires',
+  icon:'☢', moduleId:'@luxlab/nuclear', category:'Sources nucléaires', level:'research',
   defaultParams: {
     isotope:'Co-60', activity:1e9, distance:1.0,
   },
@@ -51,7 +51,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'shield', label:'Blindage',
-  icon:'⬛', moduleId:'@luxlab/nuclear', category:'Protection',
+  icon:'⬛', moduleId:'@luxlab/nuclear', category:'Protection', level:'research',
   defaultParams: { material:'Plomb', thickness:5 },
   paramsDef: [
     { key:'material',  label:'Matériau',    type:'select',
@@ -67,7 +67,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'dosimeter', label:'Dosimètre',
-  icon:'▣', moduleId:'@luxlab/nuclear', category:'Détecteurs',
+  icon:'▣', moduleId:'@luxlab/nuclear', category:'Détecteurs', level:'research',
   defaultParams: { sensitivity:1.0, integrationTime:3600 },
   paramsDef: [
     { key:'sensitivity',     label:'Sensibilité',        type:'range', min:0.1, max:2,   step:0.1 },
@@ -75,115 +75,6 @@ plugin.addComponent({
   ],
   simulate: (p) => ({ type:'dosimeter' }),
   render:   ()  => ({ shape:'rect', icon:'▣', color:'#e74c3c' }),
-})
-
-plugin.addEngine({
-  id:   '@luxlab/nuclear/engine',
-  name: 'Moteur Nucléaire',
-
-  canHandle: (components) =>
-    components.some(c =>
-      ['gamma-source','shield','dosimeter'].includes(c.type)
-    ),
-
-  run: (components, options) => {
-    const result = {
-      rays:[], intersections:[], images:[],
-      waveResults:{}, nuclearResults:{},
-      durationMs:0,
-    }
-    const t0 = performance.now()
-
-    const src       = components.find(c => c.type === 'gamma-source')
-    const shields   = components.filter(c => c.type === 'shield')
-    const dosimeter = components.find(c => c.type === 'dosimeter')
-
-    if (!src) { result.durationMs=performance.now()-t0; return result }
-
-    const iso      = ISOTOPES[src.params?.isotope || 'Co-60']
-    const activity = src.params?.activity || 1e9
-    const distance = src.params?.distance || 1.0
-    const energy   = iso.energy
-
-    // Débit de dose (loi en 1/r²)
-    const doseRate_uSvh = (0.0877 * energy * activity) /
-      (distance * distance) * 1e6
-
-    // Décroissance
-    const decayProfile = computeDecay(1.0, iso.T_half, 200)
-
-    // Atténuation par les blindages
-    let I = 1.0
-    const attenuationSteps = []
-    for (const shield of shields) {
-      const mat   = shield.params?.material || 'Plomb'
-      const thick = shield.params?.thickness || 5
-      const mu    = getMu(mat, energy)
-      I *= Math.exp(-mu * thick)
-      attenuationSteps.push({
-        material:      mat,
-        thickness:     thick,
-        transmittance: (I * 100).toFixed(2),
-        hvl:           (Math.LN2 / mu).toFixed(2),
-      })
-    }
-
-    // Dose accumulée au dosimètre
-    let accDose = null
-    if (dosimeter) {
-      const dt       = dosimeter.params?.integrationTime || 3600
-      const eta      = dosimeter.params?.sensitivity     || 1.0
-      accDose = (doseRate_uSvh * I * (dt / 3600) * eta).toFixed(2)
-    }
-
-    // Compton
-    const comptonProfile = computeCompton(energy * 1000, 180)
-
-    result.nuclearResults = {
-      isotope:          src.params?.isotope,
-      energy_MeV:       energy,
-      doseRate_uSvh:    doseRate_uSvh.toFixed(3),
-      totalAttenuation: ((1 - I) * 100).toFixed(2),
-      remainingFraction:(I * 100).toFixed(2),
-      attenuationSteps,
-      accumulatedDose:  accDose,
-      decayProfile,
-      comptonProfile,
-      classification:   classifyDose(doseRate_uSvh * I),
-    }
-
-    // Rayons gamma représentatifs
-    for (let i = -2; i <= 2; i++) {
-      result.rays.push({
-        segments:[
-          { x:src.x+25, y:src.y+i*15 },
-          { x:1200,     y:src.y+i*15 },
-        ],
-        wl:   src.params?.isotope === 'Tc-99m' ? 620 : 550,
-        intensity: I * 0.8,
-      })
-    }
-
-    result.durationMs = performance.now() - t0
-    return result
-  },
-
-  renderResult: (ctx2d, result) => {
-    if (!result?.rays) return
-    for (const ray of result.rays) {
-      ctx2d.strokeStyle = '#e74c3c'
-      ctx2d.lineWidth   = 1.2
-      ctx2d.globalAlpha = ray.intensity || 0.6
-      ctx2d.setLineDash([6, 3])
-      ctx2d.beginPath()
-      ray.segments.forEach((pt, i) =>
-        i===0 ? ctx2d.moveTo(pt.x,pt.y) : ctx2d.lineTo(pt.x,pt.y)
-      )
-      ctx2d.stroke()
-      ctx2d.setLineDash([])
-    }
-    ctx2d.globalAlpha = 1
-  },
 })
 
 plugin.addPanel({

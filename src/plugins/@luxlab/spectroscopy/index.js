@@ -62,7 +62,7 @@ export const FRAUNHOFER = [
 
 plugin.addComponent({
   type:'spectrometer', label:'Spectromètre',
-  icon:'≋', moduleId:'@luxlab/spectroscopy', category:'Spectroscopie',
+  icon:'≋', moduleId:'@luxlab/spectroscopy', category:'Spectroscopie', level:'l2',
   defaultParams: {
     element:'Sodium', mode:'emission', resolution:0.5,
   },
@@ -80,7 +80,7 @@ plugin.addComponent({
 
 plugin.addComponent({
   type:'spectral-filter', label:'Filtre spectral',
-  icon:'⬤', moduleId:'@luxlab/spectroscopy', category:'Spectroscopie',
+  icon:'⬤', moduleId:'@luxlab/spectroscopy', category:'Spectroscopie', level:'l2',
   defaultParams: {
     centerWL:550, bandwidth:50, transmittance:1.0,
   },
@@ -96,51 +96,6 @@ plugin.addComponent({
     shape:'screen',
     color: `hsl(${((props?.params?.centerWL||550)-380)/400*270},70%,45%)`,
   }),
-})
-
-plugin.addEngine({
-  id:   '@luxlab/spectroscopy/engine',
-  name: 'Moteur Spectroscopique',
-
-  canHandle: (components) =>
-    components.some(c => ['spectrometer','spectral-filter'].includes(c.type)),
-
-  run: (components, options) => {
-    const result = {
-      rays:[], intersections:[], images:[],
-      waveResults:{}, spectroResults:{},
-      durationMs:0,
-    }
-    const t0 = performance.now()
-
-    const spec   = components.find(c => c.type === 'spectrometer')
-    const source = components.find(c => c.type === 'source')
-
-    if (spec) {
-      const element = spec.params?.element || 'Sodium'
-      const mode    = spec.params?.mode    || 'emission'
-      const lines   = ATOMIC_SPECTRA[element] || []
-      const profile = computeSpectrum(lines)
-      const solar   = mode === 'solar' ? computeSolar() : null
-
-      // Identification si source présente
-      let identification = null
-      if (source) {
-        const wl = source.params?.wavelength || 550
-        identification = identifyByWavelength(wl)
-      }
-
-      result.spectroResults = {
-        element, mode, lines, profile, solar, identification,
-        fraunhofer: mode === 'solar' ? FRAUNHOFER : null,
-      }
-    }
-
-    result.durationMs = performance.now() - t0
-    return result
-  },
-
-  renderResult: (ctx2d) => {},
 })
 
 plugin.addPanel({

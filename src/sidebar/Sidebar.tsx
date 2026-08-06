@@ -2,6 +2,15 @@ import React, { useState, useMemo } from 'react'
 import { getComponentIcon } from './ComponentIcon'
 import { LevelSelector } from '../onboarding/LevelSelector'
 import { isCategoryVisible } from '../onboarding/levels'
+
+// FIX : le filtrage ne regardait que le nom de catégorie, jamais
+// ComponentDef.level — un composant "research" partageant une
+// catégorie déjà visible en beginner (ex. dosimeter/nuclear dans
+// "Détecteurs", même catégorie que screen/geo) devenait visible
+// bien plus tôt que prévu.
+const LEVEL_RANK: Record<UserLevel, number> = { beginner: 0, l2: 1, research: 2 }
+const isComponentLevelVisible = (compLevel: UserLevel, current: UserLevel): boolean =>
+  LEVEL_RANK[compLevel] <= LEVEL_RANK[current]
 import { useAppStore } from '../store/useAppStore'
 import type { ComponentDef, UserLevel, ExperienceDef } from '../types'
 import { setDraggedComponent } from '../hooks/useDragDrop'
@@ -97,6 +106,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const grouped = useMemo(() => {
     const filtered = components.filter((c) => {
       const visibleByLevel = isCategoryVisible(c.category, level)
+        && isComponentLevelVisible(c.level, level as UserLevel)
       const visibleBySearch = !search
         || c.label.toLowerCase().includes(search.toLowerCase())
         || c.type.toLowerCase().includes(search.toLowerCase())

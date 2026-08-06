@@ -162,6 +162,8 @@ export interface TourStep {
 }
 
 // ─── App state ───────────────────────────────────────────────────
+export type PhysicsDomain = 'geo' | 'wave' | 'nuclear' | 'quantum' | 'spectro' | 'em'
+
 export interface AppPreferences {
     level: UserLevel
     tourCompleted: boolean
@@ -169,4 +171,5 @@ export interface AppPreferences {
     sidebarOpen: boolean
     propsPanelOpen: boolean
     resultsPanelOpen: boolean
+    activeDomains: Record<PhysicsDomain, boolean>
 }

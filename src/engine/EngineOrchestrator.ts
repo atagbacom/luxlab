@@ -5,6 +5,7 @@
 import { propagateField } from './FieldPropagator'
 import { bridge } from './UnifiedBridge'
 import type { CoupledSimResult, FieldProfile1D, EMResults } from './types'
+import type { PhysicsDomain } from '../types'
 
 // ─── Détection des domaines physiques ────────────────────────────
 
@@ -37,6 +38,29 @@ function detectDomains(components: Array<{ type: string }>): DomainMap {
   }
 }
 
+// Intersecte les domaines détectés avec ceux activés par l'utilisateur.
+// Un domaine désactivé n'est jamais "réactivé de force" par la présence
+// d'un composant — c'est un choix explicite de l'utilisateur, pas un
+// bug d'architecture à corriger (cf. Phase 4 : la coupure silencieuse
+// non voulue, elle, reste interdite).
+function applyActiveDomains(
+  domains: DomainMap,
+  active?: Partial<Record<PhysicsDomain, boolean>>
+): DomainMap {
+  if (!active) return domains
+  const hasGeo = domains.hasGeo && (active.geo ?? true)
+  const hasWave = domains.hasWave && (active.wave ?? true)
+  return {
+    hasGeo,
+    hasWave,
+    hasNuclear: domains.hasNuclear && (active.nuclear ?? true),
+    hasQuantum: domains.hasQuantum && (active.quantum ?? true),
+    hasSpectro: domains.hasSpectro && (active.spectro ?? true),
+    hasEM: domains.hasEM && (active.em ?? true),
+    needsCoupling: hasGeo && hasWave,
+  }
+}
+
 // ─── Options ─────────────────────────────────────────────────────
 
 export interface OrchestratorOptions {
@@ -44,6 +68,11 @@ export interface OrchestratorOptions {
   scale?: number
   canvasWidth?: number
   fidelity?: 'fast' | 'standard' | 'precise' | 'max'
+  // Domaines désactivés par l'utilisateur — pour isoler un phénomène
+  // (ex. garder la géométrie sans l'interférence des fentes) ou
+  // alléger le calcul. Absent d'une clé = domaine actif (comportement
+  // couplé par défaut, inchangé si l'appelant ne passe rien).
+  activeDomains?: Partial<Record<PhysicsDomain, boolean>>
 }
 
 // ─── Résultat vide par défaut ─────────────────────────────────────
@@ -75,7 +104,7 @@ export class EngineOrchestrator {
     if (components.length === 0) return emptyResult()
 
     const t0 = performance.now()
-    const domains = detectDomains(components)
+    const domains = applyActiveDomains(detectDomains(components), options.activeDomains)
     const scale = options.scale ?? 1.0
     const result = emptyResult()
 

@@ -113,7 +113,18 @@ export const App: React.FC = () => {
   if (!welcomeSeen) {
     return (
       <WelcomeScreen
-        onStart={(lvl: UserLevel) => { setLevel(lvl); completeWelcome() }}
+        onStart={(lvl: UserLevel) => {
+          setLevel(lvl)
+          completeWelcome()
+          // Le canvas ne doit jamais être vide au premier lancement —
+          // une seule source, pas un TP entier pré-assigné par niveau.
+          if (useSimStore.getState().components.length === 0) {
+            useSimStore.getState().addComponent({
+              type: 'source', x: 120, y: 300,
+              params: { wavelength: 550, intensity: 1.0, sourceType: 'parallel' },
+            })
+          }
+        }}
       />
     )
   }

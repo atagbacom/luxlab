@@ -9,6 +9,7 @@ import { FieldRenderer } from './FieldRenderer'
 import { MeasureTool } from './MeasureTool'
 import { useDragDrop } from '../hooks/useDragDrop'
 import { DragGhost } from '../hooks/DragGhost'
+import { useTouchAdapter, type CanvasPointerEvent } from './TouchAdapter'
 import type { CoupledSimResult } from '../engine/types'
 
 // ─── Singleton Pixi ───────────────────────────────────────────────
@@ -102,6 +103,7 @@ export const PixiCanvas: React.FC = () => {
   const readyRef = useRef(false)
   const isDragging = useRef(false)
   const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 })
+  const wasRealDrag = useRef(false) // distingue tap/clic de pan (souris ET tactile)
 
   const { components, results, selectedId, setSelected } = useSimStore()
   const { zoom, pan, setZoom, setPan, theme } = useAppStore()
@@ -185,21 +187,51 @@ export const PixiCanvas: React.FC = () => {
   }, [doRender])
 
   // ── Interactions ──────────────────────────────────────────────
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    if (measureActive || e.button !== 0) return
+  // Unifiées souris + tactile via TouchAdapter (pinch zoom, pas de
+  // scroll accidentel, un seul doigt pour drag) — la v1 était
+  // inutilisable au tactile faute de ce pont.
+  const onPointerDown = useCallback((e: CanvasPointerEvent) => {
+    if (measureActive) return
     isDragging.current = true
-    dragStart.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
+    wasRealDrag.current = false
+    dragStart.current = { x: e.x, y: e.y, panX: pan.x, panY: pan.y }
   }, [pan, measureActive])
 
-  const onMouseMove = useCallback((e: React.MouseEvent) => {
+  const onPointerMove = useCallback((e: CanvasPointerEvent) => {
     if (!isDragging.current) return
+    if (e.isDrag) wasRealDrag.current = true
     setPan({
-      x: dragStart.current.panX + e.clientX - dragStart.current.x,
-      y: dragStart.current.panY + e.clientY - dragStart.current.y,
+      x: dragStart.current.panX + e.x - dragStart.current.x,
+      y: dragStart.current.panY + e.y - dragStart.current.y,
     })
   }, [setPan])
 
-  const onMouseUp = useCallback(() => { isDragging.current = false }, [])
+  const onPointerUp = useCallback((e: CanvasPointerEvent) => {
+    const wasDrag = wasRealDrag.current
+    isDragging.current = false
+    if (wasDrag) return // pan réel, pas un tap/clic
+
+    // Tap/clic — sélection ou pose d'un point de mesure
+    if (measureActive) {
+      addPoint({ x: (e.x - pan.x) / zoom.x, y: (e.y - pan.y) / zoom.y })
+      return
+    }
+    const wx = (e.x - pan.x) / zoom.x
+    const wy = (e.y - pan.y) / zoom.y
+    const hit = components.find(c => {
+      const dx = c.x - wx, dy = c.y - wy
+      return Math.sqrt(dx * dx + dy * dy) < 24
+    })
+    setSelected(hit?.id ?? null)
+  }, [measureActive, components, pan, zoom, setSelected, addPoint])
+
+  const onPinchZoom = useCallback((scale: number) => {
+    setZoom(zoom.x * scale)
+  }, [zoom, setZoom])
+
+  useTouchAdapter(canvasRef as React.RefObject<HTMLElement>, {
+    onPointerDown, onPointerMove, onPointerUp, onPinchZoom,
+  })
 
   const onWheel = useCallback((e: React.WheelEvent) => {
     e.preventDefault()
@@ -208,37 +240,12 @@ export const PixiCanvas: React.FC = () => {
     setZoom(newZoom)
   }, [zoom, setZoom])
 
-  const onClick = useCallback((e: React.MouseEvent) => {
-    const rect = canvasRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const sx = e.clientX - rect.left
-    const sy = e.clientY - rect.top
-
-    if (measureActive) {
-      addPoint({ x: (sx - pan.x) / zoom.x, y: (sy - pan.y) / zoom.y })
-      return
-    }
-
-    const wx = (sx - pan.x) / zoom.x
-    const wy = (sy - pan.y) / zoom.y
-    const hit = components.find(c => {
-      const dx = c.x - wx, dy = c.y - wy
-      return Math.sqrt(dx * dx + dy * dy) < 24
-    })
-    setSelected(hit?.id ?? null)
-  }, [measureActive, components, pan, zoom, setSelected, addPoint])
-
   return (
     <div ref={wrapRef} data-tour="canvas" style={styles.wrap}>
       <canvas
         ref={canvasRef}
         style={styles.canvas}
-        onMouseDown={onMouseDown}
-        onMouseMove={onMouseMove}
-        onMouseUp={onMouseUp}
-        onMouseLeave={onMouseUp}
         onWheel={onWheel}
-        onClick={onClick}
       />
       <DragGhost ghost={ghost} />
       <MeasureTool

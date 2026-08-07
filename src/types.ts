@@ -172,4 +172,5 @@ export interface AppPreferences {
     propsPanelOpen: boolean
     resultsPanelOpen: boolean
     activeDomains: Record<PhysicsDomain, boolean>
+    theme: 'dark' | 'light'
 }

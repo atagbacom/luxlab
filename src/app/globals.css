@@ -1,0 +1,247 @@
+/* ─── LuxLab v2 — Design tokens ─────────────────────────────────── */
+
+:root {
+    /* Surfaces */
+    --lb-bg: #0e0e0c;
+    --surface-1: #1a1a17;
+    --surface-2: #222220;
+    --surface-3: #2a2a27;
+
+    /* Textes */
+    --text-primary: #e8e6df;
+    --text-secondary: #888780;
+    --text-accent: #5b9bd5;
+    --text-success: #7ecb8f;
+    --text-warning: #e6a84a;
+    --text-danger: #e05c5c;
+
+    /* Bordures */
+    --border: #2e2e2b;
+    --border-strong: #3e3e3b;
+    --border-accent: #2a4a6b;
+    --border-warning: #4a3a10;
+    --border-danger: #4a1a1a;
+
+    /* Fonds sémantiques */
+    --bg-accent: #12253a;
+    --bg-success: #122312;
+    --bg-warning: #231a10;
+    --bg-danger: #231212;
+
+    /* Typographie */
+    --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --font-mono: 'Courier New', 'Consolas', monospace;
+
+    /* Radius */
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 14px;
+    --r-xl: 18px;
+
+    /* Transitions */
+    --transition: all 0.15s ease;
+}
+
+/* ─── Thème clair ────────────────────────────────────────────────
+   Palette reprise telle quelle de la v1 (index.css, "inspirée du
+   logo") — pas réinventée. Sombre reste le défaut ; ce bloc ne
+   s'applique que si un utilisateur choisit explicitement le clair
+   (data-theme posé sur <html> par useAppStore, cf. theme/toggleTheme).
+*/
+:root[data-theme='light'] {
+    --lb-bg: #f8f9fa;
+    --surface-1: #ffffff;
+    --surface-2: #f1f2f4;
+    --surface-3: #e8eaed;
+
+    --text-primary: #2c3e50;
+    --text-secondary: #7f8c8d;
+    --text-accent: #3498db;
+    --text-success: #27ae60;
+    --text-warning: #f39c12;
+    --text-danger: #e74c3c;
+
+    --border: #e8eaed;
+    --border-strong: #d0d4d9;
+    --border-accent: #bcdcf5;
+    --border-warning: #f9dfa8;
+    --border-danger: #f5c6c6;
+
+    --bg-accent: #eaf4fc;
+    --bg-success: #e8f7ee;
+    --bg-warning: #fdf1de;
+    --bg-danger: #fbe9e9;
+}
+
+/* ─── Reset minimal ──────────────────────────────────────────────── */
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+    /* Empêche le bounce scroll iOS qui casse le canvas */
+    overscroll-behavior: none;
+}
+
+body {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    background: var(--lb-bg);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    /* Empêche le zoom pinch sur iOS qui interfère avec le canvas */
+    touch-action: manipulation;
+}
+
+/* ─── Scrollbars ─────────────────────────────────────────────────── */
+::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+}
+
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 2px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-secondary);
+}
+
+/* ─── Focus visible accessible ───────────────────────────────────── */
+:focus-visible {
+    outline: 2px solid var(--text-accent);
+    outline-offset: 2px;
+}
+
+/* ─── Sélection ──────────────────────────────────────────────────── */
+::selection {
+    background: var(--bg-accent);
+    color: var(--text-accent);
+}
+
+/* ─── Inputs & buttons base ──────────────────────────────────────── */
+button {
+    font-family: inherit;
+    font-size: inherit;
+    cursor: pointer;
+}
+
+input {
+    font-family: inherit;
+    font-size: inherit;
+    color: var(--text-primary);
+}
+
+input::placeholder {
+    color: var(--text-secondary);
+    opacity: 0.7;
+}
+
+/* ─── Sliders ────────────────────────────────────────────────────── */
+input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 3px;
+    background: var(--border-strong);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--text-accent);
+    border: 2px solid var(--surface-1);
+    cursor: grab;
+    /* Zone tactile plus grande sur mobile */
+}
+
+@media (pointer: coarse) {
+    input[type="range"]::-webkit-slider-thumb {
+        width: 22px;
+        height: 22px;
+    }
+}
+
+input[type="range"]:focus::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px var(--bg-accent);
+}
+
+/* ─── Animations globales ────────────────────────────────────────── */
+@keyframes fadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes pulse {
+
+    0%,
+    100% {
+        opacity: 1;
+    }
+
+    50% {
+        opacity: 0.3;
+    }
+}
+
+@keyframes spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* ─── Utilitaires canvas ─────────────────────────────────────────── */
+canvas {
+    display: block;
+    /* Empêche le menu contextuel tactile sur canvas */
+    -webkit-touch-callout: none;
+    user-select: none;
+}
+
+/* ─── Responsive breakpoints ─────────────────────────────────────── */
+
+/* Tablette */
+@media (max-width: 1024px) {
+    :root {
+        font-size: 12px;
+    }
+}
+
+/* Mobile */
+@media (max-width: 768px) {
+    :root {
+        font-size: 13px;
+    }
+
+    /* Sur mobile, les panneaux latéraux disparaissent
+     (gérés par la tab bar dans Layout.tsx) */
+    [data-panel="sidebar"],
+    [data-panel="results"],
+    [data-panel="props"] {
+        display: none;
+    }
+}

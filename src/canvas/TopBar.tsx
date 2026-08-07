@@ -266,6 +266,33 @@ const DomainToggle: React.FC = () => {
   )
 }
 
+// ─── Thème clair/sombre ───────────────────────────────────────────
+
+const ThemeToggle: React.FC = () => {
+  const { theme, toggleTheme } = useAppStore()
+  const isLight = theme === 'light'
+
+  return (
+    <button
+      style={styles.iconBtn}
+      title={isLight ? 'Passer en thème sombre' : 'Passer en thème clair'}
+      onClick={toggleTheme}
+    >
+      {isLight ? (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <circle cx="7" cy="7" r="3" stroke="currentColor" strokeWidth="1.2" />
+          <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1"
+            stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M11.5 8.5A5 5 0 116 1.6a4 4 0 105.5 6.9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+        </svg>
+      )}
+    </button>
+  )
+}
+
 // ─── Raccourcis clavier (affichage) ──────────────────────────────
 
 const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
@@ -300,6 +327,7 @@ export const TopBar: React.FC = () => {
         <div style={styles.divider} />
         <ClearButton />
         <div style={styles.divider} />
+        <ThemeToggle />
         <WasmBadge />
       </div>
     </header>

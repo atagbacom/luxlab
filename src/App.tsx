@@ -57,7 +57,7 @@ export const App: React.FC = () => {
   const {
     welcomeSeen, tourCompleted,
     sidebarOpen, resultsPanelOpen, propsPanelOpen,
-    setLevel, completeWelcome, completeTour,
+    setLevel, completeWelcome, completeTour, theme,
   } = useAppStore()
 
   const { components, results, isRunning } = useSimStore()
@@ -66,6 +66,11 @@ export const App: React.FC = () => {
 
   // ── Engine ───────────────────────────────────────────────────
   useSimulation()
+
+  // ── Thème — data-theme sur <html> pilote les variables CSS ────
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
 
   // ── Registry plugins ─────────────────────────────────────────
   const { componentDefs, experiences } = useRegistry()

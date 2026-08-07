@@ -13,6 +13,9 @@ interface AppStore extends AppPreferences {
     // fentes) ou alléger le calcul. Couplé par défaut = physique
     // correcte ; jamais l'inverse par défaut.
     toggleDomain: (domain: PhysicsDomain) => void
+
+    // Thème — palette v1 reprise pour le clair, sombre par défaut.
+    toggleTheme: () => void
     // Actions onboarding
     completeTour: () => void
     completeWelcome: () => void
@@ -50,6 +53,7 @@ const DEFAULTS: AppPreferences = {
         geo: true, wave: true, nuclear: true,
         quantum: true, spectro: true, em: true,
     },
+    theme: 'dark',
 }
 
 export const useAppStore = create<AppStore>()(
@@ -64,6 +68,9 @@ export const useAppStore = create<AppStore>()(
             toggleDomain: (domain) => set((s) => ({
                 activeDomains: { ...s.activeDomains, [domain]: !s.activeDomains[domain] },
             })),
+
+            // Thème
+            toggleTheme: () => set((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })),
 
             scale: 1.0,
             setScale: (s) => set({ scale: s }),
@@ -107,6 +114,7 @@ export const useAppStore = create<AppStore>()(
                 propsPanelOpen: s.propsPanelOpen,
                 resultsPanelOpen: s.resultsPanelOpen,
                 activeDomains: s.activeDomains,
+                theme: s.theme,
             }),
         }
     )

@@ -195,7 +195,7 @@ export const App: React.FC = () => {
         <GuidedTour onComplete={completeTour} onSkip={completeTour} />
       )}
 
-      <TopBar />
+      <TopBar componentDefs={componentDefs} />
 
       <div style={styles.body}>
         {sidebarOpen && (

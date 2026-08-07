@@ -2,7 +2,8 @@ import React, { useState } from 'react'
 import { useSimStore } from '../store/useSimStore'
 import { useAppStore } from '../store/useAppStore'
 import { MeasureToolButton } from '../canvas/MeasureTool'
-import type { PhysicsDomain } from '../types'
+import { ExportPanel } from '../formats/ExportPanel'
+import type { PhysicsDomain, ComponentDef } from '../types'
 
 // ─── Logo LuxLab ─────────────────────────────────────────────────
 
@@ -293,6 +294,46 @@ const ThemeToggle: React.FC = () => {
   )
 }
 
+// ─── Export PNG/PDF/CSV ───────────────────────────────────────────
+// ExportPanel existait déjà (PNG/PDF avec image canvas/CSV) mais
+// n'était importé nulle part dans l'app — orpheline depuis la Phase 2.
+
+const ExportButton: React.FC<{ componentDefs: ComponentDef[] }> = ({ componentDefs }) => {
+  const [open, setOpen] = useState(false)
+  const { components, results, projectName, canvasEl } = useSimStore()
+
+  const labeledComponents = components.map(c => ({
+    type: c.type,
+    label: componentDefs.find(d => d.type === c.type)?.label ?? c.type,
+    params: c.params,
+  }))
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        style={styles.iconBtn}
+        title="Exporter (PNG / PDF / CSV)"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M7 1v8M4 6l3 3 3-3M2 11h10" stroke="currentColor" strokeWidth="1.2"
+            strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </svg>
+      </button>
+      {open && (
+        <div style={styles.exportPopover}>
+          <ExportPanel
+            canvasRef={{ current: canvasEl }}
+            components={labeledComponents}
+            results={(results as unknown as Record<string, unknown>) ?? {}}
+            projectName={projectName}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Raccourcis clavier (affichage) ──────────────────────────────
 
 const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
@@ -301,7 +342,11 @@ const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
 
 // ─── TopBar complète ──────────────────────────────────────────────
 
-export const TopBar: React.FC = () => {
+interface TopBarProps {
+  componentDefs?: ComponentDef[]
+}
+
+export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [] }) => {
   return (
     <header style={styles.bar}>
       {/* Gauche : logo + nom projet */}
@@ -326,6 +371,7 @@ export const TopBar: React.FC = () => {
         <ZoomControls />
         <div style={styles.divider} />
         <ClearButton />
+        <ExportButton componentDefs={componentDefs} />
         <div style={styles.divider} />
         <ThemeToggle />
         <WasmBadge />
@@ -478,6 +524,17 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'default',
     userSelect: 'none',
     flexShrink: 0,
+  },
+  exportPopover: {
+    position: 'absolute',
+    top: '34px',
+    right: 0,
+    background: 'var(--surface-2)',
+    border: '0.5px solid var(--border)',
+    borderRadius: '8px',
+    width: '220px',
+    zIndex: 200,
+    boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
   },
   domainPopover: {
     position: 'absolute',

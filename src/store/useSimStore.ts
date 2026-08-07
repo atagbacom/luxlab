@@ -40,6 +40,11 @@ interface SimStore {
   // Nom du projet
   projectName:  string
   setProjectName:(name: string) => void
+
+  // Élément <canvas> réel — exposé pour l'export (PNG/PDF ont besoin
+  // d'une capture d'écran), pas seulement pour PixiCanvas en interne.
+  canvasEl:    HTMLCanvasElement | null
+  setCanvasEl: (el: HTMLCanvasElement | null) => void
 }
 
 // ─── ID generator ─────────────────────────────────────────────────
@@ -58,6 +63,7 @@ export const useSimStore = create<SimStore>((set) => ({
   fidelity:    'standard',
   results:     null,
   projectName: 'Simulation sans titre',
+  canvasEl:    null,
 
   // ── Composants ──────────────────────────────────────────────────
 
@@ -105,4 +111,8 @@ export const useSimStore = create<SimStore>((set) => ({
   // ── Projet ───────────────────────────────────────────────────────
 
   setProjectName: (name) => set({ projectName: name }),
+
+  // ── Canvas ───────────────────────────────────────────────────────
+
+  setCanvasEl: (el) => set({ canvasEl: el }),
 }))

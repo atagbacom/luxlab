@@ -121,7 +121,11 @@ export const PixiCanvas: React.FC = () => {
       layersRef.current = makeLayers(app.stage)
       readyRef.current = true
       app.renderer.render(app.stage)
+      // Exposé pour l'export PNG/PDF (ExportPanel) — pas seulement
+      // consommé en interne par ce composant.
+      useSimStore.getState().setCanvasEl(canvas)
     })
+    return () => useSimStore.getState().setCanvasEl(null)
   }, [])
 
   // ── Thème — le fond WebGL est un nombre, pas une variable CSS,

@@ -29,6 +29,10 @@ const ResultsPanel = React.lazy(() => import('./panels/ResultsPanel').then(m => 
 import { useRegistry } from './core/plugin-api/useRegistry'
 import type { UserLevel } from './types'
 
+// ── Persistance session (autosave localStorage) ────────────────────
+// @ts-expect-error — module JS historique, pas encore typé
+import { saveSession, loadSession } from './core/persistence.js'
+
 // ─── Types onglets mobile ─────────────────────────────────────────
 type MobileTab = 'components' | 'canvas' | 'results'
 
@@ -58,9 +62,13 @@ export const App: React.FC = () => {
     welcomeSeen, tourCompleted,
     sidebarOpen, resultsPanelOpen, propsPanelOpen,
     setLevel, completeWelcome, completeTour, theme,
+    zoom, pan, setZoom, setPan,
   } = useAppStore()
 
-  const { components, results, isRunning } = useSimStore()
+  const {
+    components, results, isRunning,
+    loadComponents, fidelity,
+  } = useSimStore()
   const { activeExperience, startExperience } = useExperienceStore()
   const { measurements } = useMeasureStore()
 
@@ -72,8 +80,33 @@ export const App: React.FC = () => {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
+  // ── Session — autosave localStorage ────────────────────────────
+  // FIX : useSimStore n'est pas persisté (contrairement à useAppStore).
+  // Un simple F5 effaçait tout le canvas sans que rien ne le rattrape
+  // — persistence.js existait déjà, jamais appelé nulle part.
+
+  // Restauration une seule fois au montage, seulement si le canvas
+  // est vide (ne doit jamais écraser le pré-remplissage de l'accueil).
+  useEffect(() => {
+    if (useSimStore.getState().components.length > 0) return
+    const session = loadSession()
+    if (!session?.components?.length) return
+    loadComponents(session.components)
+    if (session.zoom) setZoom(session.zoom)
+    if (session.pan) setPan(session.pan)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sauvegarde debounced à chaque changement de composants/vue.
+  useEffect(() => {
+    if (components.length === 0) return
+    const t = setTimeout(() => {
+      saveSession({ components, zoom: zoom.x, pan, fidelity })
+    }, 500)
+    return () => clearTimeout(t)
+  }, [components, zoom, pan, fidelity])
+
   // ── Registry plugins ─────────────────────────────────────────
-  const { componentDefs, experiences } = useRegistry()
+  const { componentDefs, experiences, templates } = useRegistry()
 
   // ── WASM status ───────────────────────────────────────────────
   useEffect(() => {
@@ -195,7 +228,7 @@ export const App: React.FC = () => {
         <GuidedTour onComplete={completeTour} onSkip={completeTour} />
       )}
 
-      <TopBar componentDefs={componentDefs} />
+      <TopBar componentDefs={componentDefs} templates={templates} />
 
       <div style={styles.body}>
         {sidebarOpen && (

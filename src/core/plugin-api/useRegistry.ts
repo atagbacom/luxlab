@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { ComponentDef, ExperienceDef } from '../../types'
+import type { ComponentDef, ExperienceDef, TemplateDef } from '../../types'
 
 // ─── Registry singleton (côté JS) ────────────────────────────────
 // Charge tous les plugins officiels au démarrage et expose
@@ -17,6 +17,7 @@ import type { ComponentDef, ExperienceDef } from '../../types'
 interface LuxPluginInstance {
     components?: ComponentDef[]
     experiences?: ExperienceDef[]
+    templates?: TemplateDef[]
 }
 
 type PluginModule = {
@@ -206,6 +207,7 @@ const BUILTIN_COMPONENTS: ComponentDef[] = [
 interface RegistryState {
     componentDefs: ComponentDef[]
     experiences: ExperienceDef[]
+    templates: TemplateDef[]
     loaded: boolean
 }
 
@@ -213,6 +215,7 @@ export function useRegistry(): RegistryState {
     const [state, setState] = useState<RegistryState>({
         componentDefs: BUILTIN_COMPONENTS,
         experiences: [],
+        templates: [],
         loaded: false,
     })
 
@@ -222,6 +225,7 @@ export function useRegistry(): RegistryState {
         async function loadPlugins() {
             const extraComponents: ComponentDef[] = []
             const extraExperiences: ExperienceDef[] = []
+            const extraTemplates: TemplateDef[] = []
 
             // Essai de chargement des plugins dynamiques
             // En prod, ces imports sont résolution par Vite code-splitting
@@ -240,6 +244,7 @@ export function useRegistry(): RegistryState {
                     const plugin = mod.default
                     if (plugin?.components) extraComponents.push(...plugin.components)
                     if (plugin?.experiences) extraExperiences.push(...plugin.experiences)
+                    if (plugin?.templates) extraTemplates.push(...plugin.templates)
                 } catch {
                     // Plugin absent ou erreur de chargement — ses composants restent
                     // couverts par BUILTIN_COMPONENTS (filet de secours), le reste continue.
@@ -252,6 +257,7 @@ export function useRegistry(): RegistryState {
                         ? mergeComponents(BUILTIN_COMPONENTS, extraComponents)
                         : BUILTIN_COMPONENTS,
                     experiences: extraExperiences,
+                    templates: extraTemplates,
                     loaded: true,
                 })
             }

@@ -1,9 +1,12 @@
 import React, { useState } from 'react'
-import { useSimStore } from '../store/useSimStore'
+import { useSimStore, type SimComponent } from '../store/useSimStore'
 import { useAppStore } from '../store/useAppStore'
 import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
-import type { PhysicsDomain, ComponentDef } from '../types'
+import { TemplateGallery } from './TemplateGallery'
+// @ts-expect-error — module JS historique, pas encore typé (cf. plan-v1-final.md)
+import { saveLux, openLuxFile } from '../core/formats/lux.js'
+import type { PhysicsDomain, ComponentDef, TemplateDef } from '../types'
 
 // ─── Logo LuxLab ─────────────────────────────────────────────────
 
@@ -73,41 +76,87 @@ const FidelitySelect: React.FC = () => {
 }
 
 // ─── Contrôles zoom ───────────────────────────────────────────────
+// Le zoom rapide (-/%/+) reste combiné (x et y ensemble — cas le plus
+// courant). Le popover ci-dessous ajoute les axes indépendants que la
+// v1 avait (horizontal seul, vertical seul) — setZoom() dans le store
+// les supporte déjà, mais rien ne les exposait dans l'UI jusqu'ici.
+
+const AxisZoomButton: React.FC<{
+  label: string
+  value: number
+  onChange: (v: number) => void
+}> = ({ label, value, onChange }) => (
+  <div style={styles.axisZoomRow}>
+    <span style={styles.axisZoomLabel}>{label}</span>
+    <button style={styles.axisZoomBtn} onClick={() => onChange(Math.max(0.15, value * 0.8))}>−</button>
+    <span style={styles.axisZoomValue}>{Math.round(value * 100)}%</span>
+    <button style={styles.axisZoomBtn} onClick={() => onChange(Math.min(5, value * 1.25))}>+</button>
+  </div>
+)
 
 const ZoomControls: React.FC = () => {
   const { zoom, setZoom, setPan } = useAppStore()
+  const [open, setOpen] = useState(false)
   const pct = Math.round(zoom.x * 100)
 
   return (
-    <div style={styles.zoomGroup}>
-      <button style={styles.iconBtn}
-        title="Dézoomer"
-        onClick={() => setZoom(Math.max(0.15, zoom.x * 0.8))}>
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.2" />
-          <line x1="4" y1="6" x2="8" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="9.5" y1="9.5" x2="12.5" y2="12.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-        </svg>
-      </button>
+    <div style={{ display: 'flex', alignItems: 'center', gap: '4px', position: 'relative' }}>
+      <div style={styles.zoomGroup}>
+        <button style={styles.iconBtn}
+          title="Dézoomer (horizontal + vertical)"
+          onClick={() => setZoom(Math.max(0.15, zoom.x * 0.8))}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.2" />
+            <line x1="4" y1="6" x2="8" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            <line x1="9.5" y1="9.5" x2="12.5" y2="12.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        </button>
 
-      <span
-        style={styles.zoomLabel}
-        title="Cliquer pour réinitialiser le zoom"
-        onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}
+        <span
+          style={styles.zoomLabel}
+          title="Cliquer pour réinitialiser le zoom"
+          onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}
+        >
+          {pct}%
+        </span>
+
+        <button style={styles.iconBtn}
+          title="Zoomer (horizontal + vertical)"
+          onClick={() => setZoom(Math.min(5, zoom.x * 1.25))}>
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.2" />
+            <line x1="4" y1="6" x2="8" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            <line x1="6" y1="4" x2="6" y2="8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+            <line x1="9.5" y1="9.5" x2="12.5" y2="12.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          </svg>
+        </button>
+      </div>
+
+      <button
+        style={styles.iconBtn}
+        title="Zoom horizontal / vertical indépendant"
+        onClick={() => setOpen(v => !v)}
       >
-        {pct}%
-      </span>
-
-      <button style={styles.iconBtn}
-        title="Zoomer"
-        onClick={() => setZoom(Math.min(5, zoom.x * 1.25))}>
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <circle cx="6" cy="6" r="4" stroke="currentColor" strokeWidth="1.2" />
-          <line x1="4" y1="6" x2="8" y2="6" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="6" y1="4" x2="6" y2="8" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-          <line x1="9.5" y1="9.5" x2="12.5" y2="12.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
+          <rect x="2" y="4.5" width="10" height="5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+          <line x1="1" y1="7" x2="0.2" y2="7" stroke="currentColor" strokeWidth="1.1" />
+          <line x1="13" y1="7" x2="13.8" y2="7" stroke="currentColor" strokeWidth="1.1" />
         </svg>
       </button>
+
+      {open && (
+        <div style={styles.domainPopover}>
+          <div style={styles.domainPopoverTitle}>Zoom par axe</div>
+          <AxisZoomButton label="Horizontal" value={zoom.x} onChange={(v) => setZoom({ x: v, y: zoom.y })} />
+          <AxisZoomButton label="Vertical" value={zoom.y} onChange={(v) => setZoom({ x: zoom.x, y: v })} />
+          <button
+            style={{ ...styles.fileMenuItem, marginTop: '4px' }}
+            onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }) }}
+          >
+            Réinitialiser
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -294,6 +343,106 @@ const ThemeToggle: React.FC = () => {
   )
 }
 
+// ─── Fichier — sauvegarder/ouvrir un projet .lux ──────────────────
+// lux.js (sérialisation, hash, File System Access API) existait déjà
+// complet mais n'était appelé nulle part — dépendait aussi du
+// PluginRegistry.js mort (jamais peuplé par le vrai pont de plugins),
+// nettoyé au passage.
+
+const FileMenu: React.FC = () => {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const { components, loadComponents, projectName, setProjectName, fidelity, setFidelity } = useSimStore()
+  const { zoom, pan, setZoom, setPan } = useAppStore()
+
+  const handleSave = async () => {
+    setBusy(true)
+    try {
+      const result = await saveLux(
+        { components, zoom: zoom.x, pan, fidelity },
+        { title: projectName }
+      )
+      if (result?.success) console.log(`[LuxLab] Projet sauvegardé : ${result.filename}`)
+    } catch (err) {
+      console.error('[LuxLab] Erreur sauvegarde .lux :', err)
+    } finally {
+      setBusy(false)
+      setOpen(false)
+    }
+  }
+
+  const handleOpen = async () => {
+    setBusy(true)
+    try {
+      const result = await openLuxFile()
+      if (!result) return
+      const { doc } = result
+      loadComponents((doc.components ?? []) as SimComponent[])
+      if (doc.meta?.title) setProjectName(doc.meta.title)
+      if (doc.canvas?.zoom) setZoom(doc.canvas.zoom)
+      if (doc.canvas?.pan) setPan(doc.canvas.pan)
+      if (doc.settings?.fidelity) setFidelity(doc.settings.fidelity)
+    } catch (err) {
+      console.error('[LuxLab] Erreur ouverture .lux :', err)
+    } finally {
+      setBusy(false)
+      setOpen(false)
+    }
+  }
+
+  return (
+    <div style={{ position: 'relative' }}>
+      <button
+        style={styles.iconBtn}
+        title="Fichier — sauvegarder / ouvrir un projet .lux"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <path d="M2 3.5C2 2.7 2.7 2 3.5 2H6l1.5 1.5h3C11.3 3.5 12 4.2 12 5v5.5c0 .8-.7 1.5-1.5 1.5h-7C2.7 12 2 11.3 2 10.5v-7Z"
+            stroke="currentColor" strokeWidth="1.1" strokeLinejoin="round" fill="none" />
+        </svg>
+      </button>
+      {open && (
+        <div style={styles.domainPopover}>
+          <button style={styles.fileMenuItem} disabled={busy} onClick={handleSave}>
+            Enregistrer (.lux)
+          </button>
+          <button style={styles.fileMenuItem} disabled={busy} onClick={handleOpen}>
+            Ouvrir…
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ─── Galerie de templates ──────────────────────────────────────────
+// 12 TemplateDef déclarés par les plugins (addTemplate) mais jamais
+// collectés ni affichés nulle part — cf. TemplateGallery.tsx.
+
+const TemplateGalleryButton: React.FC<{ templates: TemplateDef[] }> = ({ templates }) => {
+  const [open, setOpen] = useState(false)
+  if (templates.length === 0) return null
+
+  return (
+    <>
+      <button
+        style={styles.iconBtn}
+        title="Galerie de montages pré-configurés"
+        onClick={() => setOpen(true)}
+      >
+        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+          <rect x="1.5" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+          <rect x="8" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+          <rect x="1.5" y="8" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+          <rect x="8" y="8" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
+        </svg>
+      </button>
+      {open && <TemplateGallery templates={templates} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
 // ─── Export PNG/PDF/CSV ───────────────────────────────────────────
 // ExportPanel existait déjà (PNG/PDF avec image canvas/CSV) mais
 // n'était importé nulle part dans l'app — orpheline depuis la Phase 2.
@@ -344,9 +493,10 @@ const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
 
 interface TopBarProps {
   componentDefs?: ComponentDef[]
+  templates?: TemplateDef[]
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [] }) => {
+export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = [] }) => {
   return (
     <header style={styles.bar}>
       {/* Gauche : logo + nom projet */}
@@ -354,6 +504,8 @@ export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [] }) => {
         <Logo />
         <div style={styles.divider} />
         <ProjectName />
+        <FileMenu />
+        <TemplateGalleryButton templates={templates} />
       </div>
 
       {/* Centre : contrôles simulation */}
@@ -525,6 +677,18 @@ const styles: Record<string, React.CSSProperties> = {
     userSelect: 'none',
     flexShrink: 0,
   },
+  fileMenuItem: {
+    display: 'block',
+    width: '100%',
+    textAlign: 'left',
+    padding: '7px 10px',
+    background: 'none',
+    border: 'none',
+    borderRadius: '6px',
+    fontSize: '12px',
+    color: 'var(--text-primary)',
+    cursor: 'pointer',
+  },
   exportPopover: {
     position: 'absolute',
     top: '34px',
@@ -572,6 +736,38 @@ const styles: Record<string, React.CSSProperties> = {
     height: '6px',
     borderRadius: '50%',
     flexShrink: 0,
+  },
+  axisZoomRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '6px',
+    padding: '2px 0',
+  },
+  axisZoomLabel: {
+    fontSize: '11px',
+    color: 'var(--text-primary)',
+    flex: 1,
+  },
+  axisZoomBtn: {
+    width: '18px',
+    height: '18px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    background: 'var(--surface-1)',
+    border: '0.5px solid var(--border)',
+    borderRadius: '4px',
+    color: 'var(--text-secondary)',
+    fontSize: '12px',
+    cursor: 'pointer',
+    padding: 0,
+  },
+  axisZoomValue: {
+    fontSize: '11px',
+    fontFamily: 'var(--font-mono, monospace)',
+    color: 'var(--text-secondary)',
+    minWidth: '32px',
+    textAlign: 'center',
   },
   kbd: {
     fontSize: '10px',

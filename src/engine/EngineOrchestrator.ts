@@ -145,10 +145,29 @@ export class EngineOrchestrator {
           // Les rayons de démo restent affichés
         }
       } else {
-        // WASM pas encore prêt — relancer la simulation dans 500ms
-        setTimeout(() => {
-          // Le debounce de useSimulation va relancer automatiquement
-        }, 500)
+        // WASM pas prêt (ou fallback permanent, ex. SharedArrayBuffer
+        // absent) — vrai tracé de rayons en JS plutôt que les rayons
+        // de démo seuls. FIX : avant, rien ne remplaçait la démo tant
+        // que le WASM restait indisponible.
+        // Import dynamique : garde geo-optics/index.js dans son propre
+        // chunk code-splitté (déjà importé dynamiquement par
+        // useRegistry.ts) — un import statique en tête de fichier
+        // l'aurait forcé dans le bundle principal pour tout le monde.
+        try {
+          // @ts-expect-error — module JS historique, pas encore typé
+          const { runGeoJS } = await import('../plugins/@luxlab/geo-optics/index.js')
+          const jsResult = runGeoJS(components, {
+            numRays: options.numRays ?? 7,
+            scale,
+          }) as CoupledSimResult
+          if (jsResult?.rays?.length > 0) {
+            result.rays = jsResult.rays
+            result.intersections = jsResult.intersections ?? []
+            result.images = jsResult.images ?? []
+          }
+        } catch (err) {
+          console.warn('[Orchestrator] Fallback JS échoué:', (err as Error).message)
+        }
       }
     }
 
@@ -199,44 +218,41 @@ export class EngineOrchestrator {
     components: Array<{ type: string; x: number; y: number; params: Record<string, unknown> }>,
     result: CoupledSimResult
   ) {
-    const source = components.find(c => c.type === 'source')
+    // Toutes les sources, pas juste la première — sinon ce fan-out
+    // provisoire (affiché avant que le vrai résultat WASM/JS arrive)
+    // masque une 2e source pendant tout le temps de calcul, ce qui
+    // ressemble à "une seule source à la fois" même une fois le
+    // moteur réel corrigé (cf. raytracer.rs).
+    const sources = components.filter(c => c.type === 'source')
+    if (sources.length === 0) return
+
     const screen = components.find(c => c.type === 'screen')
-    if (!source) return
-
-    const wl = Number(source.params.wavelength ?? 550)
     const numRays = 7
-    const endX = screen?.x ?? (source.x + 400)
-    const endY = screen?.y ?? source.y
 
-    // Trier les composants entre source et écran par position x
-    const middle = components
-      .filter(c => c.type !== 'source' && c.type !== 'screen')
-      .sort((a, b) => a.x - b.x)
+    for (const source of sources) {
+      const wl = Number(source.params.wavelength ?? 550)
+      const endX = screen?.x ?? (source.x + 400)
 
-    for (let r = 0; r < numRays; r++) {
-      const t = r / (numRays - 1)
-      const offY = (t - 0.5) * 50   // éventail de rayons
+      for (let r = 0; r < numRays; r++) {
+        const t = r / (numRays - 1)
+        const offY = (t - 0.5) * 50   // éventail de rayons
 
-      const segments: Array<{ x: number; y: number }> = [
-        { x: source.x + 20, y: source.y + offY },
-      ]
-
-      // Point intermédiaire à travers chaque composant
-      for (const comp of middle) {
-        const progress = (comp.x - source.x) / (endX - source.x)
-        segments.push({
-          x: comp.x,
-          y: source.y + offY * (1 - progress * 0.3),
+        // Ligne droite, sans déviation : aucune physique n'a encore
+        // tourné (WASM pas prêt / résultat pas encore arrivé). FIX :
+        // avant, chaque rayon était artificiellement courbé pour finir
+        // pile sur l'écran, quels que soient les lentilles/miroirs/
+        // prismes entre les deux — donnant l'impression trompeuse que
+        // tout "convergeait" vers l'écran de force. Mieux vaut ne rien
+        // simuler que simuler une physique fausse.
+        result.rays.push({
+          segments: [
+            { x: source.x + 20, y: source.y + offY },
+            { x: endX, y: source.y + offY },
+          ],
+          wl,
+          intensity: 0.75,
         })
       }
-
-      segments.push({ x: endX, y: endY + offY * 0.7 })
-
-      result.rays.push({
-        segments,
-        wl,
-        intensity: 0.75,
-      })
     }
   }
 

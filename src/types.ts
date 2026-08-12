@@ -110,6 +110,27 @@ export interface ExperienceProgress {
     assessmentCorrect?: boolean
 }
 
+// ─── Templates (montages pré-configurés, déclarés par les plugins) ─
+
+export interface TemplateComponent {
+    id: string
+    type: string
+    x: number
+    y: number
+    params: Record<string, unknown>
+}
+
+export interface TemplateDef {
+    id: string
+    title: string
+    description: string
+    level: string           // vocabulaire libre plugin ('débutant', 'intermédiaire'…) — pas UserLevel
+    tags: string[]
+    certified?: boolean
+    components: TemplateComponent[]
+    pluginId?: string
+}
+
 // ─── Validation context (état courant passé aux validateurs) ─────
 
 export interface ValidationContext {

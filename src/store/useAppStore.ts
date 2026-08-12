@@ -87,10 +87,18 @@ export const useAppStore = create<AppStore>()(
             // Canvas
             zoom: { x: 1, y: 1 },
             pan: { x: 0, y: 0 },
+            // Un nombre = zoom combiné (x et y ensemble, cas le plus courant :
+            // molette, boutons +/-). Un {x,y} = zoom horizontal/vertical
+            // indépendant (v1 l'avait, v2 l'écrasait en un seul axe en
+            // prenant Math.min(z.x, z.y) pour les deux — aucun moyen
+            // d'étirer un seul axe n'était donc jamais réellement atteignable).
             setZoom: (z) => set(() => {
-                const val = typeof z === 'number' ? z : Math.min(z.x, z.y)
-                const clamped = Math.min(Math.max(val, 0.15), 5.0)
-                return { zoom: { x: clamped, y: clamped } }
+                const clamp = (v: number) => Math.min(Math.max(v, 0.15), 5.0)
+                if (typeof z === 'number') {
+                    const clamped = clamp(z)
+                    return { zoom: { x: clamped, y: clamped } }
+                }
+                return { zoom: { x: clamp(z.x), y: clamp(z.y) } }
             }),
             setPan: (p) => set({ pan: p }),
 

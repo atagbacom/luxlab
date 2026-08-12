@@ -12,28 +12,60 @@ import { DragGhost } from '../hooks/DragGhost'
 import { useTouchAdapter, type CanvasPointerEvent } from './TouchAdapter'
 import type { CoupledSimResult } from '../engine/types'
 
-// ─── Singleton Pixi ───────────────────────────────────────────────
-let _app: PIXI.Application | null = null
-
 // backgroundColor est un nombre WebGL, pas une variable CSS — doit
 // être fourni explicitement pour chaque thème (dark par défaut).
 const THEME_BG = { dark: 0x0e0e0c, light: 0xf8f9fa } as const
 
-async function getApp(canvas: HTMLCanvasElement): Promise<PIXI.Application> {
-  if (_app?.renderer) return _app
-  const app = new PIXI.Application()
-  await app.init({
-    canvas,
-    width: canvas.clientWidth || 800,
-    height: canvas.clientHeight || 600,
-    backgroundColor: THEME_BG[useAppStore.getState().theme],
-    antialias: true,
-    resolution: window.devicePixelRatio || 1,
-    autoDensity: true,
-    preference: 'webgl',
+// ─── App Pixi mise en cache PAR élément <canvas> ─────────────────
+// Un singleton global (`let _app`) réutilisait la même app Pixi même
+// quand React recréait un tout nouveau <canvas> (changement d'onglet
+// sur mobile, qui démonte PixiCanvas entièrement — voir App.tsx) : le
+// nouveau canvas visible restait alors orphelin, jamais rendu tant
+// qu'aucun état ne changeait (symptôme : "le canvas disparaît").
+// Indexer par canvas règle ça — et absorbe aussi gratuitement le
+// double-montage de StrictMode en dev, puisque React réutilise le
+// même nœud <canvas> entre le montage fantôme et le vrai montage.
+interface AppEntry { app: PIXI.Application; layers: Layers }
+const appsByCanvas = new WeakMap<HTMLCanvasElement, Promise<AppEntry>>()
+const refCounts = new WeakMap<HTMLCanvasElement, number>()
+
+function getApp(canvas: HTMLCanvasElement): Promise<AppEntry> {
+  let pending = appsByCanvas.get(canvas)
+  if (!pending) {
+    pending = (async () => {
+      const app = new PIXI.Application()
+      await app.init({
+        canvas,
+        width: canvas.clientWidth || 800,
+        height: canvas.clientHeight || 600,
+        backgroundColor: THEME_BG[useAppStore.getState().theme],
+        antialias: true,
+        resolution: window.devicePixelRatio || 1,
+        autoDensity: true,
+        preference: 'webgl',
+      })
+      return { app, layers: makeLayers(app.stage) }
+    })()
+    appsByCanvas.set(canvas, pending)
+  }
+  refCounts.set(canvas, (refCounts.get(canvas) ?? 0) + 1)
+  return pending
+}
+
+// Détruit l'app UNIQUEMENT si personne ne l'a réclamée entre-temps —
+// le délai d'un micro-tick laisse le second montage de StrictMode
+// (synchrone, juste après le démontage fantôme) reprendre le compteur
+// avant que la destruction ne s'exécute pour de vrai.
+function releaseApp(canvas: HTMLCanvasElement): void {
+  const count = (refCounts.get(canvas) ?? 1) - 1
+  refCounts.set(canvas, count)
+  if (count > 0) return
+  queueMicrotask(() => {
+    if ((refCounts.get(canvas) ?? 0) > 0) return
+    const pending = appsByCanvas.get(canvas)
+    appsByCanvas.delete(canvas)
+    pending?.then(({ app }) => app.destroy(true, { children: true }))
   })
-  _app = app
-  return app
 }
 
 // ─── Layers fixes ────────────────────────────────────────────────
@@ -59,29 +91,37 @@ let _lastGridKey = ''
 function drawGrid(
   container: PIXI.Container,
   W: number, H: number,
-  zoom: { x: number },
+  zoom: { x: number; y: number },
   pan: { x: number; y: number }
 ) {
-  const key = `${Math.round(W)}x${Math.round(H)}|${zoom.x.toFixed(3)}|${pan.x.toFixed(1)},${pan.y.toFixed(1)}`
+  const key = `${Math.round(W)}x${Math.round(H)}|${zoom.x.toFixed(3)},${zoom.y.toFixed(3)}|${pan.x.toFixed(1)},${pan.y.toFixed(1)}`
   if (key === _lastGridKey) return
   _lastGridKey = key
 
   container.removeChildren()
 
-  const gridSize = 40 * zoom.x
-  if (gridSize < 8) return
+  // Espacement séparé par axe — sinon un zoom vertical indépendant du
+  // zoom horizontal désaligne la grille des composants qu'elle est
+  // censée aider à positionner (comp.x*zoom.x, comp.y*zoom.y ailleurs).
+  const gridSizeX = 40 * zoom.x
+  const gridSizeY = 40 * zoom.y
+  if (gridSizeX < 8 && gridSizeY < 8) return
 
-  const alpha = Math.min(0.18, zoom.x * 0.12)
+  const alpha = Math.min(0.18, Math.max(zoom.x, zoom.y) * 0.12)
   const g = new PIXI.Graphics()
   g.setStrokeStyle({ width: 0.5, color: 0x2e2e2b, alpha })
 
-  const startX = (pan.x % gridSize) - gridSize
-  for (let x = startX; x < W + gridSize; x += gridSize) {
-    g.moveTo(x, 0); g.lineTo(x, H)
+  if (gridSizeX >= 8) {
+    const startX = (pan.x % gridSizeX) - gridSizeX
+    for (let x = startX; x < W + gridSizeX; x += gridSizeX) {
+      g.moveTo(x, 0); g.lineTo(x, H)
+    }
   }
-  const startY = (pan.y % gridSize) - gridSize
-  for (let y = startY; y < H + gridSize; y += gridSize) {
-    g.moveTo(0, y); g.lineTo(W, y)
+  if (gridSizeY >= 8) {
+    const startY = (pan.y % gridSizeY) - gridSizeY
+    for (let y = startY; y < H + gridSizeY; y += gridSizeY) {
+      g.moveTo(0, y); g.lineTo(W, y)
+    }
   }
   g.stroke()
 
@@ -104,8 +144,18 @@ export const PixiCanvas: React.FC = () => {
   const isDragging = useRef(false)
   const dragStart = useRef({ x: 0, y: 0, panX: 0, panY: 0 })
   const wasRealDrag = useRef(false) // distingue tap/clic de pan (souris ET tactile)
+  // Composant individuel déplacé après avoir été posé — capacité de la
+  // v1 qui n'existait nulle part dans ce moteur (seuls pan de vue et
+  // sélection étaient branchés sur pointerDown/Up).
+  const draggedComponentId = useRef<string | null>(null)
+  const componentDragStart = useRef({ x: 0, y: 0, compX: 0, compY: 0 })
+  // Toujours la dernière version de doRender — l'init Pixi ci-dessous
+  // est async (getApp().then()) et ne doit pas figer une closure
+  // périmée si l'état (ex. restauration de session) change pendant
+  // que Pixi termine de démarrer.
+  const doRenderRef = useRef<() => void>(() => { })
 
-  const { components, results, selectedId, setSelected } = useSimStore()
+  const { components, results, selectedId, setSelected, updateComponent } = useSimStore()
   const { zoom, pan, setZoom, setPan, theme } = useAppStore()
   const { active: measureActive, addPoint } = useMeasureStore()
 
@@ -116,17 +166,34 @@ export const PixiCanvas: React.FC = () => {
     const canvas = canvasRef.current
     if (!canvas || readyRef.current) return
 
-    getApp(canvas).then(app => {
+    getApp(canvas).then(({ app, layers }) => {
       appRef.current = app
-      layersRef.current = makeLayers(app.stage)
+      layersRef.current = layers
       readyRef.current = true
-      app.renderer.render(app.stage)
+      // FIX course avec les données déjà là au moment où Pixi devient
+      // prêt (ex. restauration de session au montage, cf. App.tsx) :
+      // un rendu brut du stage vide ici, sans repasser par doRender(),
+      // peinturait un canvas vide même si le store avait déjà les bons
+      // composants — rien ne redéclenchait le rendu ensuite tant
+      // qu'aucun état ne changeait plus après coup. doRenderRef (pas
+      // doRender directement) pour ne jamais rejouer une closure figée
+      // au moment du montage.
+      doRenderRef.current()
       // Exposé pour l'export PNG/PDF (ExportPanel) — pas seulement
       // consommé en interne par ce composant.
       useSimStore.getState().setCanvasEl(canvas)
     })
-    return () => useSimStore.getState().setCanvasEl(null)
-  }, [])
+    return () => {
+      readyRef.current = false
+      appRef.current = null
+      layersRef.current = null
+      useSimStore.getState().setCanvasEl(null)
+      releaseApp(canvas)
+    }
+    // doRender volontairement absent des deps (même convention que
+    // l'effet resize plus bas) : il est lu via closure au moment de
+    // l'appel, pas besoin de relancer l'init Pixi quand il change.
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Thème — le fond WebGL est un nombre, pas une variable CSS,
   // donc il ne suit pas [data-theme] tout seul comme le reste du chrome.
@@ -190,30 +257,75 @@ export const PixiCanvas: React.FC = () => {
     doRender()
   }, [doRender])
 
+  // Garde doRenderRef à jour pour l'effet d'init Pixi (async) ci-dessus.
+  useEffect(() => {
+    doRenderRef.current = doRender
+  }, [doRender])
+
   // ── Interactions ──────────────────────────────────────────────
   // Unifiées souris + tactile via TouchAdapter (pinch zoom, pas de
   // scroll accidentel, un seul doigt pour drag) — la v1 était
   // inutilisable au tactile faute de ce pont.
   const onPointerDown = useCallback((e: CanvasPointerEvent) => {
-    if (measureActive) return
-    isDragging.current = true
+    // FIX outil de mesure : ce reset doit arriver AVANT le early-return
+    // measureActive, sinon wasRealDrag reste bloqué à sa dernière valeur
+    // (true dès le premier pan de vue) et onPointerUp prend alors pour
+    // toujours la branche "pan réel" — plus aucun addPoint de mesure
+    // n'est jamais appelé après le tout premier pan de la session.
     wasRealDrag.current = false
+    if (measureActive) return
+
+    // Un composant déjà posé sous le curseur se déplace lui, pas la vue.
+    const wx = (e.x - pan.x) / zoom.x
+    const wy = (e.y - pan.y) / zoom.y
+    const hit = components.find(c => {
+      const dx = c.x - wx, dy = c.y - wy
+      return Math.sqrt(dx * dx + dy * dy) < 24
+    })
+
+    if (hit) {
+      draggedComponentId.current = hit.id
+      componentDragStart.current = { x: e.x, y: e.y, compX: hit.x, compY: hit.y }
+      isDragging.current = true
+      return
+    }
+
+    draggedComponentId.current = null
+    isDragging.current = true
     dragStart.current = { x: e.x, y: e.y, panX: pan.x, panY: pan.y }
-  }, [pan, measureActive])
+  }, [pan, zoom, components, measureActive])
 
   const onPointerMove = useCallback((e: CanvasPointerEvent) => {
     if (!isDragging.current) return
     if (e.isDrag) wasRealDrag.current = true
+
+    if (draggedComponentId.current) {
+      const dx = (e.x - componentDragStart.current.x) / zoom.x
+      const dy = (e.y - componentDragStart.current.y) / zoom.y
+      updateComponent(draggedComponentId.current, {
+        x: componentDragStart.current.compX + dx,
+        y: componentDragStart.current.compY + dy,
+      })
+      return
+    }
+
     setPan({
       x: dragStart.current.panX + e.x - dragStart.current.x,
       y: dragStart.current.panY + e.y - dragStart.current.y,
     })
-  }, [setPan])
+  }, [setPan, zoom, updateComponent])
 
   const onPointerUp = useCallback((e: CanvasPointerEvent) => {
     const wasDrag = wasRealDrag.current
+    const draggedId = draggedComponentId.current
     isDragging.current = false
-    if (wasDrag) return // pan réel, pas un tap/clic
+    draggedComponentId.current = null
+
+    if (wasDrag) {
+      // Un composant déplacé reste sélectionné (feedback + PropsPanel à jour).
+      if (draggedId) setSelected(draggedId)
+      return
+    }
 
     // Tap/clic — sélection ou pose d'un point de mesure
     if (measureActive) {

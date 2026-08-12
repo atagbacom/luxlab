@@ -108,7 +108,9 @@ fn get_wavelengths(params: &serde_json::Value) -> Vec<(f64, f64)> {
     }
 }
 
-fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) -> Vec<(f64, f64)> {
+// Retourne (offset_y, angle, poids d'intensité) par rayon — le poids
+// n'est utile que pour "gaussian" (1.0 partout ailleurs).
+fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) -> Vec<(f64, f64, f64)> {
     let n = num_rays as i32;
     match source_type {
         "point" => {
@@ -116,7 +118,7 @@ fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) 
             (0..n)
                 .map(|i| {
                     let angle = -spread / 2.0 + i as f64 * spread / (n - 1).max(1) as f64;
-                    (0.0, angle)
+                    (0.0, angle, 1.0)
                 })
                 .collect()
         }
@@ -131,7 +133,50 @@ fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) 
                         0.5
                     };
                     let angle = -theta_m + t * theta_m * 2.0;
-                    (0.0, angle)
+                    (0.0, angle, 1.0)
+                })
+                .collect()
+        }
+        // FIX : "gaussian" et "extended" étaient sélectionnables dans
+        // l'UI (paramsDef sourceType) mais tombaient dans le même cas
+        // générique que "parallel" — angle toujours nul, offsets
+        // uniformes. Le type choisi n'avait donc littéralement aucun
+        // effet visible, quel que soit le nombre de lentilles ("les
+        // rayons sont toujours parallèles"). Formules alignées sur le
+        // fallback JS (runGeoJS/buildRays) qui, lui, les gérait déjà
+        // correctement — pour que les deux moteurs restent cohérents.
+        "gaussian" => {
+            let w0 = params["waist"].as_f64().unwrap_or(20.0);
+            let div_r = params["divergence"].as_f64().unwrap_or(0.5).to_radians();
+            (0..n)
+                .map(|i| {
+                    let t = if n > 1 {
+                        i as f64 / (n - 1) as f64
+                    } else {
+                        0.5
+                    };
+                    let u = (t - 0.5) * 2.5;
+                    let off_y = u * w0;
+                    let angle = off_y * div_r / w0.max(1.0);
+                    let weight = (-u * u).exp();
+                    (off_y, angle, weight)
+                })
+                .collect()
+        }
+        "extended" => {
+            // Source étendue incohérente : plusieurs points d'émission
+            // répartis sur sa hauteur physique, sans divergence propre
+            // (contrairement à "point"/"gaussian") — approxime une
+            // source large mais chaque point rayonne droit devant lui.
+            let h = params["sourceHeight"].as_f64().unwrap_or(40.0);
+            (0..n)
+                .map(|i| {
+                    let t = if n > 1 {
+                        i as f64 / (n - 1) as f64
+                    } else {
+                        0.5
+                    };
+                    (( t - 0.5) * h, 0.0, 1.0)
                 })
                 .collect()
         }
@@ -145,7 +190,7 @@ fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) 
                         0.5
                     };
                     let offset = (t - 0.5) * spread;
-                    (offset, 0.0)
+                    (offset, 0.0, 1.0)
                 })
                 .collect()
         }
@@ -163,53 +208,57 @@ pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
         duration_ms: 0.0,
     };
 
-    let source = match components.iter().find(|c| c.kind == "source") {
-        Some(s) => s,
-        None => {
-            result.duration_ms = ms_elapsed(&t0);
-            return result;
-        }
-    };
-
-    let intensity = source.params["intensity"].as_f64().unwrap_or(1.0);
-    let source_type = source.params["sourceType"].as_str().unwrap_or("parallel");
-    let wavelengths = get_wavelengths(&source.params);
-    let ray_angles = get_ray_angles(source_type, opts.num_rays, &source.params);
-
-    let mut obstacles: Vec<&Component> = components
-        .iter()
-        .filter(|c| {
-            matches!(
-                c.kind.as_str(),
-                "lens" | "mirror" | "prism" | "screen" | "blocker" | "filter"
-            ) && c.x > source.x
-        })
-        .collect();
-    obstacles.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
-
-    for (wl, wl_intensity) in &wavelengths {
-        for (offset_y, init_angle) in &ray_angles {
-            let ray = trace_single_ray(
-                source.x + 25.0,
-                source.y + offset_y,
-                *init_angle,
-                *wl,
-                intensity * wl_intensity,
-                &obstacles,
-                opts,
-                &mut result.intersections,
-            );
-            result.rays.push(ray);
-        }
+    // Toutes les sources, pas juste la première — chacune propage ses
+    // propres rayons indépendamment contre les obstacles situés devant
+    // elle (v1 et le fallback JS runGeoJS le faisaient déjà ; seul ce
+    // moteur WASM, chemin principal, était resté limité à `.find()`).
+    let sources: Vec<&Component> = components.iter().filter(|c| c.kind == "source").collect();
+    if sources.is_empty() {
+        result.duration_ms = ms_elapsed(&t0);
+        return result;
     }
 
-    let lenses: Vec<&Component> = obstacles
-        .iter()
-        .filter(|c| c.kind == "lens")
-        .copied()
-        .collect();
-    if !lenses.is_empty() {
-        compute_conjugate_images(source, &lenses, &mut result.images);
+    for &source in &sources {
+        let intensity = source.params["intensity"].as_f64().unwrap_or(1.0);
+        let source_type = source.params["sourceType"].as_str().unwrap_or("parallel");
+        let wavelengths = get_wavelengths(&source.params);
+        let ray_angles = get_ray_angles(source_type, opts.num_rays, &source.params);
+
+        let mut obstacles: Vec<&Component> = components
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.kind.as_str(),
+                    "lens" | "mirror" | "prism" | "screen" | "blocker" | "filter"
+                ) && c.x > source.x
+            })
+            .collect();
+        obstacles.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap());
+
+        for (wl, wl_intensity) in &wavelengths {
+            for (offset_y, init_angle, ray_weight) in &ray_angles {
+                let ray = trace_single_ray(
+                    source.x + 25.0,
+                    source.y + offset_y,
+                    *init_angle,
+                    *wl,
+                    intensity * wl_intensity * ray_weight,
+                    &obstacles,
+                    opts,
+                    &mut result.intersections,
+                );
+                result.rays.push(ray);
+            }
+        }
+
+        let lenses: Vec<&Component> = obstacles
+            .iter()
+            .filter(|c| c.kind == "lens")
+            .copied()
+            .collect();
+        if !lenses.is_empty() {
+            compute_conjugate_images(source, &lenses, &mut result.images);
+        }
     }
 
     result.duration_ms = ms_elapsed(&t0);
@@ -514,6 +563,88 @@ mod tests {
         // Le test valide surtout que le code compile et s'exécute sans
         // panic avec les nouvelles valeurs de seuil
         assert!(result.duration_ms >= 0.0);
+    }
+
+    #[test]
+    fn gaussian_and_extended_source_types_differ_from_parallel() {
+        // FIX : "gaussian"/"extended" tombaient dans le même cas que
+        // "parallel" (angle toujours nul, offsets uniformes) — les
+        // rayons ne changeaient jamais selon le type choisi dans l'UI.
+        let parallel_angles = get_ray_angles("parallel", 5, &json!({ "beamDiameter": 60.0 }));
+        let gaussian_angles = get_ray_angles(
+            "gaussian",
+            5,
+            &json!({ "waist": 20.0, "divergence": 0.5 }),
+        );
+        let extended_angles = get_ray_angles("extended", 5, &json!({ "sourceHeight": 40.0 }));
+
+        // parallel : offsets uniformément espacés, jamais d'angle
+        assert!(parallel_angles.iter().all(|(_, a, _)| *a == 0.0));
+
+        // gaussian : offsets non-uniformes (resserrés vers le centre)
+        // et un poids d'intensité qui décroît vers les bords.
+        let gaussian_offsets: Vec<f64> = gaussian_angles.iter().map(|(o, _, _)| *o).collect();
+        assert_ne!(
+            gaussian_offsets, parallel_angles.iter().map(|(o, _, _)| *o).collect::<Vec<_>>(),
+            "gaussian doit produire une répartition différente de parallel"
+        );
+        let center_weight = gaussian_angles[2].2;
+        let edge_weight = gaussian_angles[0].2;
+        assert!(
+            center_weight > edge_weight,
+            "un rayon gaussien central doit être plus intense qu'un rayon de bord"
+        );
+
+        // extended : offsets répartis sur sourceHeight, sans divergence propre
+        assert!(extended_angles.iter().all(|(_, a, _)| *a == 0.0));
+        assert!(
+            (extended_angles[0].0 - (-20.0)).abs() < 1e-9,
+            "extended doit répartir ses points sur sourceHeight/2 de part et d'autre"
+        );
+    }
+
+    #[test]
+    fn multiple_sources_all_emit_rays() {
+        // FIX : trace() ne prenait que la première source (`.find()`) —
+        // avec deux sources et 3 rayons chacune, on doit obtenir 6 rayons,
+        // pas 3.
+        let source1 = make_component(
+            "source",
+            0.0,
+            0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "beamDiameter": 20.0 }),
+        );
+        let source2 = make_component(
+            "source",
+            0.0,
+            150.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "beamDiameter": 20.0 }),
+        );
+        let screen = make_component("screen", 300.0, 0.0, json!({ "height": 400.0 }));
+
+        let components = vec![source1, source2, screen];
+        let opts = TraceOptions {
+            num_rays: 3,
+            ray_length: 1200.0,
+            aberrations: false,
+        };
+        let result = trace(&components, &opts);
+
+        assert_eq!(
+            result.rays.len(),
+            6,
+            "2 sources × 3 rayons attendus, obtenu {}",
+            result.rays.len()
+        );
+        // Les rayons de la 2e source doivent partir près de y=150, pas y=0
+        let has_second_source_rays = result
+            .rays
+            .iter()
+            .any(|r| (r.segments[0].y - 150.0).abs() < 20.0);
+        assert!(
+            has_second_source_rays,
+            "Des rayons doivent partir de la 2e source (y≈150)"
+        );
     }
 
     #[test]

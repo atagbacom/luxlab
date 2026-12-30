@@ -76,13 +76,14 @@ luxlab/
 │       ├── spectro/        Spectres atomiques, Fraunhofer
 │       └── em/             FDTD 2D avec PML
 │
-├── bin/classe.js           Serveur de classe (suivi, banc partagé)
+├── bin/classe.js           Serveur de classe (suivi, banc partagé, catalogue)
 └── src/
     ├── engine/             Pipeline JS (FieldPropagator, EngineOrchestrator)
     ├── plugins/@luxlab/    Plugins UI (composants, templates, expériences)
     ├── core/plugin-api/    API plugin (LuxPlugin, PluginRegistry)
     ├── panels/             Panneaux résultats, formules, graphes
     ├── experience/         Moteur des TP guidés et TP d'optique (tp/)
+    ├── catalog/            TP et montages au format d'échange, Atelier
     ├── classroom/          Suivi de classe, codes de résultat
     └── canvas/             Rendu canvas, MeasureTool, FieldRenderer
 ```
@@ -280,10 +281,14 @@ if (hasMonModule) {
 
 ## Ajouter un TP guidé
 
-Pour un TP d'optique avec tableau de mesures, graphe et compte rendu, partir
-d'un TP existant dans `src/experience/tp/index.ts` et ajouter son résultat
-attendu dans `src/tests/TpOptique.test.ts`. Le format ci-dessous, sans mesures,
-reste valable pour les TP fournis par un plugin.
+Le plus simple est l'**Atelier** : écrire le TP dans LuxLab, l'exporter, puis
+coller son contenu dans `src/catalog/tp.ts` (ou `src/catalog/montages.ts` pour
+un montage). Les tests jouent alors le TP en entier avec les valeurs du
+simulateur. Le format est décrit dans `docs/FORMAT_TP.md`.
+
+Si le format ne suffit pas, partir de `src/experience/tp/index.ts` et ajouter
+le résultat attendu dans `src/tests/TpOptique.test.ts`. Le format ci-dessous,
+sans mesures, reste valable pour les TP fournis par un plugin.
 
 Les TP guidés utilisent les `ExperienceDef` définies dans les plugins.
 Depuis la v2, le `ExperienceEngine` les évalue réellement.

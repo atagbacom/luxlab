@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { refractiveIndex } from '../engine/materials'
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, Area, AreaChart,
@@ -162,30 +163,17 @@ interface DispersionChartProps {
   currentWavelength?: number
 }
 
-const CAUCHY_COEFFS: Record<string, [number, number]> = {
-  'BK7':          [1.5168, 0.00420],
-  'Fused Silica': [1.4580, 0.00354],
-  'Sapphire':     [1.7550, 0.01080],
-  'ZnSe':         [2.4360, 0.09000],
-  'CaF2':         [1.4260, 0.00270],
-}
-
 export const DispersionChart: React.FC<DispersionChartProps> = ({
   material, currentWavelength,
 }) => {
-  const [a, b] = CAUCHY_COEFFS[material] ?? CAUCHY_COEFFS['BK7']
-
   // Génère la courbe n(λ) sur le visible 380-780nm
   const data = Array.from({ length: 81 }, (_, i) => {
     const wl_nm = 380 + i * 5
-    const wl_um = wl_nm / 1000
-    const n = a + b / (wl_um * wl_um)
+    const n = refractiveIndex(material, wl_nm)
     return { wl: wl_nm, n: Number(n.toFixed(5)) }
   })
 
-  const currentN = currentWavelength
-    ? a + b / ((currentWavelength / 1000) ** 2)
-    : null
+  const currentN = currentWavelength ? refractiveIndex(material, currentWavelength) : null
 
   return (
     <div style={styles.chartWrap}>

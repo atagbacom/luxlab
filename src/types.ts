@@ -152,6 +152,7 @@ export interface ExperienceDef {
     pluginId?: string
     components?: LabComponent[]            // montage chargé au démarrage
     level?: string                         // public visé, affiché dans la liste
+    theme?: string                         // regroupement dans la liste
 }
 
 export interface ExperienceProgress {

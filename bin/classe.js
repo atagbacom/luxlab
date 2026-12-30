@@ -21,13 +21,47 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm',
 }
 const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'   // sans I, L, O, 0, 1
-const LIMITS = { body: 8192, classes: 200, students: 80, entries: 800, message: 64 * 1024, sockets: 200, topics: 10 }
+const LIMITS = { body: 8192, classes: 200, students: 80, entries: 800, message: 64 * 1024, sockets: 200, topics: 10, pack: 40000, packs: 300 }
 const MONTH = 30 * 24 * 3600 * 1000
 
 const text = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const count = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : null)
 
-export function createClassServer({ dist = path.join(root, 'dist'), dataFile = null } = {}) {
+// ─── Catalogue de l'école ────────────────────────────────────────
+// TP et montages déposés par les enseignants. Le serveur les garde et les
+// rend tels quels ; LuxLab les relit en entier avant de les utiliser
+// (src/catalog/pack.ts). Lire est libre, déposer demande la clé.
+function openCatalogue(file) {
+  const saved = file && fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null
+  const pick = (n) => Array.from({ length: n }, () => LETTERS[randomInt(LETTERS.length)]).join('')
+  const items = new Map(saved?.items ?? [])
+  const key = saved?.key ?? `${pick(4)}-${pick(4)}`
+  const save = () => {
+    if (!file) return
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ key, items: [...items] }), { mode: 0o600 })
+    fs.renameSync(`${file}.tmp`, file)
+  }
+  if (!saved) save()
+  const summary = ({ pack, at }) => ({ id: pack.id, kind: pack.luxlab, title: text(pack.title, 80), author: text(pack.author, 60), level: text(pack.level, 60), at })
+  return {
+    key,
+    get: (id) => items.get(id)?.pack,
+    list: () => [...items.values()].map(summary).sort((a, b) => b.at - a.at),
+    isFull: (id) => !items.has(id) && items.size >= LIMITS.packs,
+    put: (pack) => { items.set(pack.id, { pack, at: Date.now() }); save() },
+    remove: (id) => { const had = items.delete(id); if (had) save(); return had },
+  }
+}
+const isPack = (p) => p !== null && typeof p === 'object' && ['tp', 'montage'].includes(p.luxlab) && p.version === 1
+  && /^[a-z0-9][a-z0-9-]{0,59}$/.test(p.id) && text(p.title, 80) !== '' && Array.isArray(p.components)
+
+const sameText = (a, b) => {
+  const [x, y] = [Buffer.from(String(a ?? '')), Buffer.from(b)]
+  return x.length === y.length && timingSafeEqual(x, y)
+}
+
+export function createClassServer({ dist = path.join(root, 'dist'), dataFile = null, catalogueFile = null } = {}) {
+  const catalogue = openCatalogue(catalogueFile)
   const classes = new Map()
   if (dataFile && fs.existsSync(dataFile)) {
     for (const [code, c] of JSON.parse(fs.readFileSync(dataFile, 'utf8'))) {
@@ -48,24 +82,40 @@ export function createClassServer({ dist = path.join(root, 'dist'), dataFile = n
     res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     res.end(JSON.stringify(body))
   }
-  const readJson = (req) => new Promise((resolve, reject) => {
+  const readJson = (req, limit = LIMITS.body) => new Promise((resolve, reject) => {
     let size = 0
     const parts = []
     req.on('data', (d) => {
       size += d.length
-      if (size > LIMITS.body) { reject(new Error('trop long')); req.destroy() } else parts.push(d)
+      if (size > limit) { reject(new Error('trop long')); req.destroy() } else parts.push(d)
     })
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString() || '{}')) } catch (e) { reject(e) } })
     req.on('error', reject)
   })
-  const isTeacher = (req, c) => {
-    const given = Buffer.from(String(req.headers['x-cle-enseignant'] ?? ''))
-    const real = Buffer.from(c.key)
-    return given.length === real.length && timingSafeEqual(given, real)
+  const isTeacher = (req, c) => sameText(req.headers['x-cle-enseignant'], c.key)
+
+  async function handleCatalogue(req, res, id) {
+    if (req.method === 'GET') {
+      if (!id) return reply(res, 200, { items: catalogue.list() })
+      const pack = catalogue.get(id)
+      return pack ? reply(res, 200, pack) : reply(res, 404, { error: 'Ce document n\'est plus au catalogue.' })
+    }
+    if (!sameText(req.headers['x-cle-ecole'], catalogue.key)) return reply(res, 403, { error: 'Clé de l\'école incorrecte. Elle s\'affiche au démarrage du serveur.' })
+    if (req.method === 'DELETE' && id) return catalogue.remove(id) ? reply(res, 200, {}) : reply(res, 404, { error: 'Ce document n\'est plus au catalogue.' })
+    if (req.method === 'POST' && !id) {
+      const pack = await readJson(req, LIMITS.pack)
+      if (!isPack(pack)) return reply(res, 400, { error: 'Ce fichier n\'est ni un TP ni un montage LuxLab.' })
+      if (catalogue.isFull(pack.id)) return reply(res, 429, { error: 'Le catalogue est plein.' })
+      catalogue.put(pack)
+      return reply(res, 201, { id: pack.id })
+    }
+    return reply(res, 405, { error: 'Action inconnue.' })
   }
 
   async function handleApi(req, res, url) {
     if (url.pathname === '/api/ping') return reply(res, 200, { luxlab: true })
+    const shelf = url.pathname.match(/^\/api\/catalogue(?:\/([a-z0-9][a-z0-9-]{0,59}))?$/)
+    if (shelf) return handleCatalogue(req, res, shelf[1])
     if (url.pathname === '/api/classes' && req.method === 'POST') {
       if (classes.size >= LIMITS.classes) return reply(res, 429, { error: 'Trop de classes ouvertes sur ce serveur.' })
       const { label } = await readJson(req)
@@ -178,6 +228,7 @@ export function createClassServer({ dist = path.join(root, 'dist'), dataFile = n
     for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue } ws.alive = false; ws.ping() }
   }, 30000)
   server.on('close', () => clearInterval(heartbeat))
+  server.catalogueKey = catalogue.key
   // Un banc partagé garde sa connexion ouverte : sans la couper, l'arrêt attendrait sans fin.
   server.stop = () => new Promise((done) => {
     if (pending) flush()
@@ -190,7 +241,8 @@ export function createClassServer({ dist = path.join(root, 'dist'), dataFile = n
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   const port = Number(process.env.PORT) || 8080
-  const server = createClassServer({ dataFile: process.env.LUXLAB_DONNEES || path.join(root, 'classes.local.json') })
+  const dataFile = process.env.LUXLAB_DONNEES || path.join(root, 'classes.local.json')
+  const server = createClassServer({ dataFile, catalogueFile: process.env.LUXLAB_CATALOGUE || path.join(path.dirname(dataFile), 'catalogue.local.json') })
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? `Le port ${port} est déjà pris. Essayez : PORT=8081 npm run classe` : e.message)
     process.exit(1)
@@ -202,6 +254,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process
     console.log('\nLuxLab est prêt.\n')
     console.log(`  Sur cet ordinateur : http://localhost:${port}`)
     for (const a of addresses) console.log(`  Pour les élèves    : http://${a.address}:${port}`)
+    console.log(`\n  Clé de l'école     : ${server.catalogueKey}   (pour déposer un TP au catalogue)`)
     console.log('\nLes téléphones doivent être sur le même Wi-Fi. Ctrl+C pour arrêter.\n')
   })
   for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => server.stop().then(() => process.exit(0)))

@@ -48,6 +48,19 @@ describe('Serveur de classe', () => {
     await call(`/api/classes/${code}/progress/${student}`, 'DELETE', undefined, teacher())
     expect((await (await call(`/api/classes/${code}`, 'GET', undefined, teacher())).json()).entries).toEqual([])
   })
+  it('garde les TP des enseignants, avec la clé de l\'école seulement', async () => {
+    const pack = { luxlab: 'tp', version: 1, id: 'mon-tp', title: 'Mon TP', author: 'Mme Dossou', components: [{ id: 'a' }] }
+    const cle = { 'x-cle-ecole': server.catalogueKey }
+    expect((await call('/api/catalogue', 'POST', pack)).status).toBe(403)
+    expect((await call('/api/catalogue', 'POST', pack, { 'x-cle-ecole': 'AAAA-AAAA' })).status).toBe(403)
+    expect((await call('/api/catalogue', 'POST', { ...pack, id: '../etc' }, cle)).status).toBe(400)
+    expect((await call('/api/catalogue', 'POST', pack, cle)).status).toBe(201)
+    expect((await (await call('/api/catalogue')).json()).items).toMatchObject([{ id: 'mon-tp', kind: 'tp', author: 'Mme Dossou' }])
+    expect(await (await call('/api/catalogue/mon-tp')).json()).toEqual(pack)
+    expect((await call('/api/catalogue/mon-tp', 'DELETE')).status).toBe(403)
+    expect((await call('/api/catalogue/mon-tp', 'DELETE', undefined, cle)).status).toBe(200)
+    expect((await call('/api/catalogue/mon-tp')).status).toBe(404)
+  })
   it('ne sert aucun fichier hors du dossier public', async () => {
     const { request } = await import('node:http')
     const body = await new Promise((ok) => {

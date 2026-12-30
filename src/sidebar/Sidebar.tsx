@@ -100,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { level, setLevel } = useAppStore()
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const [tpOpen, setTpOpen] = useState(true)
+  const [openThemes, setOpenThemes] = useState<Record<string, boolean>>({})
 
   // Grouper et filtrer par catégorie + niveau + recherche
   const grouped = useMemo(() => {
@@ -120,6 +120,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     return groups
   }, [components, level, search])
+
+  // Les TP sans niveau viennent des modules avancés.
+  const themes = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    const groups = new Map<string, ExperienceDef[]>()
+    for (const exp of experiences) {
+      if (!exp.level && level === 'beginner') continue
+      if (q && !`${exp.title} ${exp.description} ${exp.level ?? ''}`.toLowerCase().includes(q)) continue
+      const theme = exp.theme ?? 'Autres'
+      groups.set(theme, [...(groups.get(theme) ?? []), exp])
+    }
+    return [...groups]
+  }, [experiences, level, search])
 
   const toggleCategory = (cat: string) =>
     setCollapsed((s) => ({ ...s, [cat]: !s[cat] }))
@@ -156,42 +169,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
         )}
       </div>
 
-      {/* TP guidés — déclarés par les plugins (addExperience), jusqu'ici
-          jamais atteignables : startExperience() n'était appelé nulle part. */}
-      {experiences.length > 0 && (
-        <div style={styles.group}>
-          <button style={styles.catHeader} onClick={() => setTpOpen((v) => !v)}>
-            <span style={styles.catLabel}>TP guidés</span>
-            <span style={styles.catCount}>{experiences.filter((exp) => exp.level || level !== 'beginner').length}</span>
-            <svg
-              width="12" height="12" viewBox="0 0 12 12" fill="none"
-              style={{ ...styles.chevron, transform: tpOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }}
-            >
-              <path d="M2 4 L6 8 L10 4" stroke="currentColor" strokeWidth="1.5"
-                strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </button>
-          {tpOpen && (
-            <div style={styles.tpList}>
-              {experiences.filter((exp) => exp.level || level !== 'beginner').map((exp) => (
-                <button
-                  key={exp.id}
-                  style={styles.tpItem}
-                  title={exp.description}
-                  onClick={() => onStartExperience?.(exp)}
-                >
-                  {exp.title}
-                  {exp.level && <span style={{ display: 'block', fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>{exp.level}</span>}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Groupes de composants */}
       <div style={styles.scroll}>
-        {Object.entries(grouped).length === 0 && (
+        {themes.length > 0 && <div style={{ ...styles.catLabel, padding: '8px 10px 2px', color: 'var(--text-primary)' }}>TP guidés</div>}
+        {themes.map(([theme, list]) => {
+          const open = search !== '' || (openThemes[theme] ?? theme === themes[0][0])
+          return (
+            <div key={theme} style={styles.group}>
+              <button style={styles.catHeader} aria-expanded={open} onClick={() => setOpenThemes((s) => ({ ...s, [theme]: !open }))}>
+                <span style={styles.catLabel}>{theme}</span>
+                <span style={styles.catCount}>{list.length}</span>
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ ...styles.chevron, transform: open ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
+                  <path d="M2 4 L6 8 L10 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+              {open && (
+                <div style={styles.tpList}>
+                  {list.map((exp) => (
+                    <button key={exp.id} style={styles.tpItem} title={exp.description} onClick={() => onStartExperience?.(exp)}>
+                      {exp.title}
+                      {exp.level && <span style={{ display: 'block', fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>{exp.level}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
+
+        {Object.entries(grouped).length === 0 && !(search && themes.length) && (
           <div style={styles.empty}>
             {search ? 'Aucun composant trouvé' : 'Aucun composant pour ce niveau'}
           </div>

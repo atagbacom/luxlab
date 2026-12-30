@@ -4,7 +4,8 @@ import React, { Suspense, useEffect, useRef, useState } from 'react'
 import { useSimStore } from './store/useSimStore'
 import { useAppStore } from './store/useAppStore'
 import { resumeExperience, useExperienceStore } from './experience/useExperienceStore'
-import { TP_OPTIQUE } from './experience/tp'
+import { allTps } from './catalog/useLibrary'
+import { AtelierButton } from './catalog/Atelier'
 import { useMeasureStore } from './canvas/useMeasureStore'
 
 // ── Engine ───────────────────────────────────────────────────────
@@ -100,12 +101,20 @@ export const App: React.FC = () => {
   const layoutKey = isMobile ? `${components.length}|${mobileTab}|${activeExperience?.id}` : activeExperience?.id
   useEffect(() => {
     if (!layoutKey) return
-    const timer = setTimeout(() => {
+    let timer = 0
+    const fit = (attempt: number) => {
       const box = contentRef.current?.getBoundingClientRect()
       // Sur grand écran, le panneau du TP couvre la droite du banc.
-      const view = box && fitView(useSimStore.getState().components, box.width - (isMobile ? 0 : 360), box.height)
+      const width = (box?.width ?? 0) - (isMobile ? 0 : 360)
+      // Au chargement, la page n'a pas encore sa taille : on attend.
+      if (!box || width < 120 || box.height < 80) {
+        if (attempt < 50) timer = window.setTimeout(() => fit(attempt + 1), 100)
+        return
+      }
+      const view = fitView(useSimStore.getState().components, width, box.height)
       if (view) { setZoom(view.zoom); setPan(view.pan) }
-    }, 60)
+    }
+    timer = window.setTimeout(() => fit(0), 60)
     return () => clearTimeout(timer)
   }, [layoutKey, isMobile, setZoom, setPan])
 
@@ -148,7 +157,7 @@ export const App: React.FC = () => {
     if (useSimStore.getState().components.length > 0) return
     const session = loadSession()
     // Le TP d'abord : le montage de la session, réglages de l'élève compris, le remplace.
-    resumeExperience(TP_OPTIQUE)
+    resumeExperience(allTps())
     if (!session?.components?.length) return
     loadComponents(session.components)
     if (session.zoom) setZoom(session.zoom)
@@ -236,6 +245,7 @@ export const App: React.FC = () => {
         <div style={styles.topMobile}>
           <span style={styles.logoMobile}>LuxLab</span>
           <TemplateGalleryButton templates={templates} />
+          <AtelierButton onStart={launchExperience} />
           <ClassButton style={{ minHeight: '40px', marginLeft: 'auto' }} />
           <button
             data-tour="simulate-btn"
@@ -292,7 +302,7 @@ export const App: React.FC = () => {
         <GuidedTour onComplete={completeTour} onSkip={completeTour} />
       )}
 
-      <TopBar componentDefs={componentDefs} templates={templates} />
+      <TopBar componentDefs={componentDefs} templates={templates} onStartExperience={launchExperience} />
 
       <div style={styles.body}>
         {sidebarOpen && (

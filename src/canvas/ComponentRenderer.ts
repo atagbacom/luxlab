@@ -167,6 +167,40 @@ function drawGeneric(g: PIXI.Graphics, cx: number, cy: number, zoom: Zoom) {
   g.stroke({ width: 1, color: 0x888780, alpha: 0.7 })
 }
 
+function drawGrating(g: PIXI.Graphics, cx: number, cy: number, zoom: Zoom) {
+  const h = 35 * zoom.y, w = 4 * zoom.x
+  g.rect(cx - w, cy - h, w * 2, h * 2)
+  g.fill({ color: 0x5b9bd5, alpha: 0.12 })
+  g.stroke({ width: 1.5, color: 0x5b9bd5, alpha: 0.9 })
+  for (let i = 1; i < 14; i++) {
+    const y = cy - h + (i / 14) * h * 2
+    g.moveTo(cx - w, y)
+    g.lineTo(cx + w, y)
+  }
+  g.stroke({ width: 1, color: 0x5b9bd5, alpha: 0.7 })
+}
+
+function drawBeamsplitter(g: PIXI.Graphics, cx: number, cy: number, zoom: Zoom) {
+  const [w, h] = [18 * zoom.x, 18 * zoom.y]
+  g.rect(cx - w, cy - h, w * 2, h * 2)
+  g.fill({ color: 0x5b9bd5, alpha: 0.1 })
+  g.moveTo(cx - w, cy + h)
+  g.lineTo(cx + w, cy - h)
+  g.stroke({ width: 1.5, color: 0x5b9bd5, alpha: 0.85 })
+}
+
+function drawSpectrometer(g: PIXI.Graphics, cx: number, cy: number, zoom: Zoom) {
+  const [w, h] = [26 * zoom.x, 18 * zoom.y]
+  g.roundRect(cx - w, cy - h, w * 2, h * 2, 4 * zoom.x)
+  g.fill({ color: 0x888780, alpha: 0.2 })
+  g.stroke({ width: 1.5, color: 0xb0afa8, alpha: 0.9 })
+  const bands = [430, 480, 520, 580, 620, 660]
+  bands.forEach((wl, i) => {
+    g.rect(cx - w * 0.75 + (i * w * 1.5) / bands.length, cy - h * 0.55, (w * 1.5) / bands.length, h * 1.1)
+    g.fill({ color: wlToHex(wl), alpha: 0.75 })
+  })
+}
+
 // ─── ComponentRenderer ────────────────────────────────────────────
 export class ComponentRenderer {
   static render(
@@ -196,6 +230,10 @@ export class ComponentRenderer {
         case 'spectral-filter': drawFilter(g, cx, cy, zoom, comp.params); break
         case 'polarizer': drawPolarizer(g, cx, cy, zoom, comp.params); break
         case 'blocker': drawBlocker(g, cx, cy, zoom, comp.params); break
+        case 'grating': drawGrating(g, cx, cy, zoom); break
+        case 'beamsplitter': drawBeamsplitter(g, cx, cy, zoom); break
+        case 'photon-source': drawSource(g, cx, cy, zoom, comp.params); break
+        case 'spectrometer': drawSpectrometer(g, cx, cy, zoom); break
         default: drawGeneric(g, cx, cy, zoom); break
       }
 

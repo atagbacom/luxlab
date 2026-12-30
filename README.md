@@ -4,15 +4,26 @@
 
 LuxLab est un simulateur libre d'optique pour le lycée et la licence. L'élève place une source, une lentille ou des fentes sur un banc virtuel, mesure, trace sa droite et rend un compte rendu en PDF. L'enseignant voit qui a terminé et à quelle étape les autres sont arrêtés.
 
-## Trois TP complets
+## Vingt TP et vingt montages
 
-| TP | Niveau | Ce que l'élève trouve |
-| --- | --- | --- |
-| Lentille convergente | Seconde à Licence 1 | la distance focale, par la relation de conjugaison |
-| Fentes de Young | Terminale, Licence 1 | la longueur d'onde du laser, par la pente de i en fonction de D |
-| Loi de Malus | Terminale, Licence 1 | la proportionnalité entre l'intensité et cos²θ |
+| Thème | TP |
+| --- | --- |
+| Lentilles et vision | lentille convergente, grandissement, loupe, lentille divergente, lentilles accolées, œil myope, lunette astronomique |
+| Interférences et diffraction | fentes de Young (distance, écart des fentes, couleur du laser), diffraction par une fente, épaisseur d'un cheveu, réseau |
+| Polarisation | loi de Malus, troisième polariseur |
+| Couleurs et spectres | indice d'un prisme, dispersion du verre, température d'une étoile, effet photoélectrique, spectre de l'hydrogène |
 
 Chaque TP suit les mêmes étapes : observer, prédire, mesurer, exploiter, conclure. Pendant un TP, LuxLab n'affiche pas l'interfrange : l'élève la mesure avec deux curseurs.
+
+La galerie propose aussi vingt montages d'optique prêts à l'emploi : loupe, vidéoprojecteur, appareil photo, œil corrigé, etc.
+
+## Créer ses propres TP
+
+Le bouton **Atelier** permet d'écrire un TP ou un montage sans programmer, à partir d'un modèle ou du banc affiché. Avant d'enregistrer un TP, LuxLab compare la loi attendue à ses propres mesures : un TP infaisable est refusé.
+
+Un document reste sur l'appareil. On peut l'exporter dans un fichier, ou le déposer au **catalogue de l'école** : les élèves reliés au serveur de classe l'y trouvent alors. Déposer demande la clé de l'école, affichée au démarrage de `npm run classe`.
+
+Le format et les adresses du serveur sont décrits dans [`docs/FORMAT_TP.md`](./docs/FORMAT_TP.md).
 
 ## En classe
 
@@ -35,6 +46,7 @@ La commande affiche l'adresse à ouvrir sur les postes de la salle informatique 
 À savoir :
 
 - Le suivi (prénoms et avancement) reste sur l'ordinateur de l'enseignant, dans `classes.local.json`, un mois au plus. Les réponses des élèves ne sont pas envoyées.
+- Les TP déposés à l'école et la clé sont gardés dans `catalogue.local.json`, à côté.
 - Un code de résultat n'est pas une preuve : un élève habile peut en fabriquer un. Il sert au suivi, pas à la notation.
 - Certains réseaux Wi-Fi empêchent les appareils de se parler. Dans ce cas, un partage de connexion fonctionne en général mieux.
 
@@ -94,6 +106,7 @@ luxlab/
 │   ├── engine/                    Orchestration des calculs (bridge WASM / repli JS)
 │   ├── plugins/@luxlab/           Modules physiques : geo-optics, wave-optics, nuclear, quantum, spectroscopy, em
 │   ├── experience/                 Moteur des TP guidés, TP d'optique (`tp/`), compte rendu PDF
+│   ├── catalog/                    TP et montages au format d'échange, formules, Atelier
 │   ├── classroom/                  Classe : suivi, codes de résultat
 │   ├── panels/                     Panneaux de résultats, formules, graphes
 │   ├── core/plugin-api/            API d'extension par plugins (LuxPlugin)
@@ -110,7 +123,7 @@ luxlab/
 │       └── em/                      FDTD 2D
 ├── examples/                   Plugins d'exemple (.luxpkg) et scripts de packaging/validation
 ├── bin/                        Serveur de classe (`classe.js`) et commande `luxlab`
-├── docs/                       Règles d'interface
+├── docs/                       Règles d'interface, format des TP
 ├── deploy/                     Exemple de configuration Apache
 └── public/                     Assets statiques et fichiers PWA (manifest, icônes)
 ```
@@ -133,6 +146,9 @@ npm run build:wasm
 
 # Lancer le serveur de développement (http://localhost:5173)
 npm run dev
+
+# Dans un second terminal : classe et catalogue de l'école (port 8080)
+npm run classe
 
 # Build de production
 npm run build

@@ -240,8 +240,9 @@ function readElements(components: InputComponent[]): PipelineElement[] {
     .map((c) => ({ type: TYPES[c.type], x: c.x, y: c.y, params: c.params, componentId: c.id }))
 }
 
+// Séparation nulle : une seule fente de largeur a.
 function slitGeometry(params: Record<string, unknown>) {
-  return { d: Math.max(num(params.separation, 0.5), 0.001), a: Math.max(num(params.slitWidth, 0.1), 0.001) }
+  return { d: Math.max(num(params.separation, 0.5), 0), a: Math.max(num(params.slitWidth, 0.1), 0.001) }
 }
 
 // Fenêtre d'observation : le lobe central de diffraction, avec au moins
@@ -298,7 +299,7 @@ function tracePath(source: PipelineElement, elements: PipelineElement[], scale: 
           a >= d ? [{ lo: -(d + a) / 2, hi: (d + a) / 2 }]
             : [{ lo: -(d + a) / 2, hi: -(d - a) / 2 }, { lo: (d - a) / 2, hi: (d + a) / 2 }], a))
         slit = { d, a, x: el.x }
-        note('slit', el.x, `Fentes de Young : d=${d}mm, a=${a}mm`)
+        note('slit', el.x, d === 0 ? `Fente unique : a=${a}mm` : `Fentes de Young : d=${d}mm, a=${a}mm`)
         break
       }
       case 'filter': {

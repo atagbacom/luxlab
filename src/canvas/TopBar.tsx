@@ -5,9 +5,10 @@ import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
 import { TemplateGallery } from './TemplateGallery'
 import { ClassButton } from '../classroom/ClassPanel'
+import { AtelierButton } from '../catalog/Atelier'
 // @ts-expect-error — module JS historique, pas encore typé (cf. plan-v1-final.md)
 import { saveLux, openLuxFile } from '../core/formats/lux.js'
-import type { PhysicsDomain, ComponentDef, TemplateDef } from '../types'
+import type { PhysicsDomain, ComponentDef, ExperienceDef, TemplateDef } from '../types'
 
 // ─── Logo LuxLab ─────────────────────────────────────────────────
 
@@ -495,9 +496,10 @@ const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
 interface TopBarProps {
   componentDefs?: ComponentDef[]
   templates?: TemplateDef[]
+  onStartExperience?: (def: ExperienceDef) => void
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = [] }) => {
+export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = [], onStartExperience }) => {
   return (
     <header style={styles.bar}>
       {/* Gauche : logo + nom projet */}
@@ -507,6 +509,7 @@ export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = 
         <ProjectName />
         <FileMenu />
         <TemplateGalleryButton templates={templates} />
+        <AtelierButton onStart={onStartExperience} style={{ minHeight: '28px', fontSize: '12px', padding: '0 10px' }} />
         <ClassButton style={{ minHeight: '28px', fontSize: '12px', padding: '0 10px' }} />
       </div>
 

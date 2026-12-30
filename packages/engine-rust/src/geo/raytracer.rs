@@ -50,6 +50,10 @@ pub struct Ray {
     pub segments: Vec<Point2D>,
     pub wl: f64,
     pub intensity: f64,
+    // Rayon secondaire (réflexion/transmission partielle sur lentille ou
+    // miroir dichroïque) — rendu en trait plus fin/transparent côté UI
+    // (RayRenderer.ts attendait déjà ce champ, jamais peuplé jusqu'ici).
+    pub secondary: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -58,6 +62,24 @@ pub struct Intersection {
     pub y: f64,
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intensity: Option<f64>,
+}
+
+fn simple_intersection(x: f64, y: f64, kind: &str) -> Intersection {
+    Intersection { x, y, kind: kind.into(), intensity: None }
+}
+
+// Rayon secondaire en attente de tracé — accumulé pendant le passage
+// des rayons primaires, puis dessiné en ligne droite (pas de nouvelle
+// interaction avec les obstacles) après coup. Même simplification que
+// runGeoJS côté JS : évite toute récursion multi-rebonds.
+struct PendingRay {
+    x: f64,
+    y: f64,
+    angle: f64,
+    wl: f64,
+    intensity: f64,
 }
 
 #[derive(Serialize, Debug)]
@@ -104,6 +126,40 @@ fn get_wavelengths(params: &serde_json::Value) -> Vec<(f64, f64)> {
             "neon" => vec![(585.2, 0.70), (614.3, 0.85), (640.2, 1.0), (692.9, 0.55)],
             _ => vec![(589.0, 1.0)],
         },
+        // FIX : "led"/"blackbody" étaient sélectionnables dans l'UI mais
+        // tombaient sur une seule longueur d'onde (cas par défaut) — le
+        // fallback JS, lui, échantillonnait déjà un vrai spectre pour
+        // les deux (gaussienne autour de λ pour la LED, loi de Planck
+        // pour le corps noir). Alignés ici pour la cohérence WASM/JS.
+        "led" => {
+            let bw = params["ledBandwidth"].as_f64().unwrap_or(30.0);
+            let sigma = bw / 2.355;
+            (0..5)
+                .map(|i| {
+                    let w = base_wl + (i as f64 - 2.0) * bw / 2.0;
+                    let rel_i = (-((w - base_wl).powi(2)) / (2.0 * sigma * sigma)).exp();
+                    (w, rel_i)
+                })
+                .collect()
+        }
+        "blackbody" => {
+            let temp = params["temperature"].as_f64().unwrap_or(3000.0);
+            let wls = [420.0, 470.0, 520.0, 570.0, 620.0, 670.0, 720.0];
+            let planck = |w: f64| -> f64 {
+                let x = 2_898_000.0 / (temp * w);
+                if x > 50.0 {
+                    0.0
+                } else {
+                    1.0 / (x.exp() - 1.0 + 1e-10)
+                }
+            };
+            let values: Vec<f64> = wls.iter().map(|&w| planck(w)).collect();
+            let max_p = values.iter().cloned().fold(0.0_f64, f64::max).max(1e-10);
+            wls.iter()
+                .zip(values.iter())
+                .map(|(&w, &p)| (w, p / max_p))
+                .collect()
+        }
         _ => vec![(base_wl, 1.0)],
     }
 }
@@ -134,6 +190,24 @@ fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) 
                     };
                     let angle = -theta_m + t * theta_m * 2.0;
                     (0.0, angle, 1.0)
+                })
+                .collect()
+        }
+        // FIX : même angle mort que gaussian/extended — le cône n'avait
+        // aucun effet sur la géométrie du faisceau.
+        "conical" => {
+            let alpha = params["coneAngle"].as_f64().unwrap_or(15.0).to_radians();
+            let spread = params["beamDiameter"].as_f64().unwrap_or(40.0);
+            (0..n)
+                .map(|i| {
+                    let t = if n > 1 {
+                        i as f64 / (n - 1) as f64
+                    } else {
+                        0.5
+                    };
+                    let offset = (t - 0.5) * spread;
+                    let angle = (t - 0.5) * 2.0 * alpha;
+                    (offset, angle, 1.0)
                 })
                 .collect()
         }
@@ -200,7 +274,7 @@ fn get_ray_angles(source_type: &str, num_rays: u32, params: &serde_json::Value) 
 // ─── Moteur principal ─────────────────────────────────────────────
 
 pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let mut result = TraceResult {
         rays: Vec::new(),
         intersections: Vec::new(),
@@ -218,6 +292,11 @@ pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
         return result;
     }
 
+    // Rayons secondaires (réflexion partielle sur lentille, miroir
+    // dichroïque) — accumulés pendant le tracé de TOUTES les sources,
+    // dessinés une fois à la fin (même structure que runGeoJS côté JS).
+    let mut pending_secondary: Vec<PendingRay> = Vec::new();
+
     for &source in &sources {
         let intensity = source.params["intensity"].as_f64().unwrap_or(1.0);
         let source_type = source.params["sourceType"].as_str().unwrap_or("parallel");
@@ -229,7 +308,7 @@ pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
             .filter(|c| {
                 matches!(
                     c.kind.as_str(),
-                    "lens" | "mirror" | "prism" | "screen" | "blocker" | "filter"
+                    "lens" | "mirror" | "prism" | "screen" | "blocker" | "filter" | "dichroic-mirror"
                 ) && c.x > source.x
             })
             .collect();
@@ -246,6 +325,7 @@ pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
                     &obstacles,
                     opts,
                     &mut result.intersections,
+                    &mut pending_secondary,
                 );
                 result.rays.push(ray);
             }
@@ -259,6 +339,20 @@ pub fn trace(components: &[Component], opts: &TraceOptions) -> TraceResult {
         if !lenses.is_empty() {
             compute_conjugate_images(source, &lenses, &mut result.images);
         }
+    }
+
+    // Rayons secondaires : tracé simplifié en ligne droite jusqu'au bord,
+    // sans nouvelle interaction avec les obstacles (évite toute
+    // récursion multi-rebonds — même simplification que runGeoJS).
+    for sec in &pending_secondary {
+        let x_end = opts.ray_length;
+        let y_end = sec.y + (x_end - sec.x) * sec.angle.tan();
+        result.rays.push(Ray {
+            segments: vec![Point2D { x: sec.x, y: sec.y }, Point2D { x: x_end, y: y_end }],
+            wl: sec.wl,
+            intensity: sec.intensity,
+            secondary: true,
+        });
     }
 
     result.duration_ms = ms_elapsed(&t0);
@@ -276,10 +370,12 @@ fn trace_single_ray(
     obstacles: &[&Component],
     opts: &TraceOptions,
     intersections: &mut Vec<Intersection>,
+    secondary_rays: &mut Vec<PendingRay>,
 ) -> Ray {
     let mut x = x0;
     let mut y = y0;
     let mut angle = angle0;
+    let mut intensity = intensity;
     let mut alive = true;
     let mut segments = vec![Point2D { x, y }];
 
@@ -314,11 +410,7 @@ fn trace_single_ray(
                     // L'ancien code mettait alive=false, ce qui créait une
                     // divergence de comportement avec le moteur JS de
                     // fallback qui, lui, laissait correctement passer le rayon.
-                    intersections.push(Intersection {
-                        x,
-                        y,
-                        kind: "vignetting".into(),
-                    });
+                    intersections.push(simple_intersection(x, y, "vignetting"));
                     // Pas de modification de l'angle — le rayon continue tout droit
                 } else {
                     if f.abs() > 1e-10 {
@@ -327,23 +419,42 @@ fn trace_single_ray(
                         let n_ref = refractive_index(material, 550.0);
                         let f_corrected = f * (n_ref - 1.0) / (n - 1.0);
                         angle -= (y - obs.y) / f_corrected;
+
+                        // FIX : la lentille laissait passer 100% de l'intensité,
+                        // sans réflexion partielle — le fallback JS calcule déjà
+                        // les coefficients de Fresnel (incidence quasi-normale)
+                        // et génère un rayon secondaire réfléchi ; jamais porté
+                        // vers le moteur WASM principal.
+                        let cos_t = angle.abs().cos();
+                        let rs = ((1.0 - n * cos_t) / (1.0 + n * cos_t)).powi(2);
+                        let rp = ((n - cos_t) / (n + cos_t)).powi(2);
+                        let r = ((rs + rp) / 2.0).clamp(0.0, 1.0);
+                        let t = 1.0 - r;
+                        let incident_intensity = intensity;
+                        intensity *= t;
+                        if r > 0.01 && incident_intensity * r > 0.05 {
+                            secondary_rays.push(PendingRay {
+                                x,
+                                y,
+                                angle: -angle,
+                                wl,
+                                intensity: incident_intensity * r,
+                            });
+                        }
                     }
-                    intersections.push(Intersection {
-                        x,
-                        y,
-                        kind: "refraction".into(),
-                    });
+                    intersections.push(simple_intersection(x, y, "refraction"));
                 }
             }
 
             "mirror" => {
                 let mirror_angle = obs.params["angle"].as_f64().unwrap_or(45.0).to_radians();
+                // FIX : reflectance déclarée dans l'UI mais jamais lue —
+                // un miroir à 50% de réflectance se comportait comme un
+                // miroir parfait.
+                let reflectance = obs.params["reflectance"].as_f64().unwrap_or(0.98);
                 angle = 2.0 * mirror_angle - angle;
-                intersections.push(Intersection {
-                    x,
-                    y,
-                    kind: "reflection".into(),
-                });
+                intensity *= reflectance;
+                intersections.push(simple_intersection(x, y, "reflection"));
             }
 
             "prism" => {
@@ -352,56 +463,157 @@ fn trace_single_ray(
                     .as_f64()
                     .unwrap_or(60.0)
                     .to_radians();
-                let deviation = prism_deviation_chromatic(material, apex, wl);
+                // FIX : "orientation" déclarée dans l'UI mais jamais lue —
+                // tourner le prisme n'avait aucun effet. cos(orientation)
+                // donne la déviation nominale à 0°, une déviation inversée
+                // à 180° (prisme retourné), nulle à 90° (plan de dispersion
+                // perpendiculaire au rayon dans ce modèle 2D simplifié).
+                let orientation = obs.params["orientation"].as_f64().unwrap_or(0.0).to_radians();
+                let deviation = prism_deviation_chromatic(material, apex, wl) * orientation.cos();
                 angle += deviation;
-                intersections.push(Intersection {
-                    x,
-                    y,
-                    kind: "dispersion".into(),
-                });
+                intersections.push(simple_intersection(x, y, "dispersion"));
             }
 
             "filter" => {
                 let center = obs.params["centerWL"].as_f64().unwrap_or(550.0);
                 let bandwidth = obs.params["bandwidth"].as_f64().unwrap_or(50.0);
+                // FIX : "transmittance" (max) déclarée dans l'UI mais
+                // jamais appliquée — le filtre ne faisait que bloquer ou
+                // laisser passer intégralement, jamais atténuer.
+                let max_transmittance = obs.params["transmittance"].as_f64().unwrap_or(1.0);
                 let sigma = bandwidth / 2.355;
                 let dist = (wl - center).abs();
-                let transmission = (-dist * dist / (2.0 * sigma * sigma)).exp();
+                let transmission = (-dist * dist / (2.0 * sigma * sigma)).exp() * max_transmittance;
 
                 if transmission < 0.05 {
                     alive = false;
-                    intersections.push(Intersection {
-                        x,
-                        y,
-                        kind: "blocked".into(),
-                    });
+                    intersections.push(simple_intersection(x, y, "blocked"));
                 } else {
-                    intersections.push(Intersection {
-                        x,
-                        y,
-                        kind: "refraction".into(),
-                    });
+                    intensity *= transmission;
+                    intersections.push(simple_intersection(x, y, "refraction"));
                 }
             }
 
             "screen" => {
+                // FIX : sensitivity/detectorType déclarés dans l'UI mais
+                // jamais lus — un écran à sensibilité 0.1 "détectait"
+                // comme un écran à 1.0, et tous les types de détecteur
+                // étaient indiscernables dans les résultats.
+                let sensitivity = obs.params["sensitivity"].as_f64().unwrap_or(1.0);
+                let detector_type = obs.params["detectorType"].as_str().unwrap_or("screen");
+                let detected_intensity = intensity * sensitivity;
+                let kind = match detector_type {
+                    "CCD" => "detection-ccd",
+                    "photodiode" => "detection-pd",
+                    "eye" => "detection-eye",
+                    _ => "detection",
+                };
                 alive = false;
                 intersections.push(Intersection {
                     x,
                     y,
-                    kind: "detection".into(),
+                    kind: kind.into(),
+                    intensity: Some(detected_intensity),
                 });
             }
 
             "blocker" => {
+                // FIX : shape/reflective/refractiveIndex déclarés dans
+                // l'UI mais jamais lus — un obstacle "circulaire" ou
+                // "réfléchissant" se comportait toujours comme une simple
+                // bande verticale opaque.
+                let shape = obs.params["shape"].as_str().unwrap_or("rectangle");
                 let height = obs.params["height"].as_f64().unwrap_or(60.0);
-                if (y - obs.y).abs() < height / 2.0 {
-                    alive = false;
-                    intersections.push(Intersection {
-                        x,
-                        y,
-                        kind: "blocked".into(),
-                    });
+                let radius = obs.params["radius"].as_f64().unwrap_or(30.0);
+                let reflective = obs.params["reflective"].as_bool().unwrap_or(false);
+                let refractive_idx = obs.params["refractiveIndex"].as_f64().unwrap_or(1.0);
+                let dy_local = y - obs.y;
+
+                let hit = if shape == "circle" {
+                    dy_local * dy_local <= radius * radius
+                } else {
+                    dy_local.abs() <= height / 2.0
+                };
+
+                if hit {
+                    if reflective {
+                        angle = -angle;
+                        intersections.push(simple_intersection(x, y, "reflection"));
+                    } else if refractive_idx > 1.01 {
+                        let sin_t = angle.sin() / refractive_idx;
+                        if sin_t.abs() <= 1.0 {
+                            angle = sin_t.asin();
+                        }
+                        intersections.push(simple_intersection(x, y, "refraction"));
+                    } else {
+                        alive = false;
+                        intersections.push(simple_intersection(x, y, "blocked"));
+                    }
+                }
+            }
+
+            // FIX : type d'obstacle jamais reconnu par ce moteur — absent
+            // de la liste filtrée dans trace(), un rayon le traversait
+            // comme s'il n'existait pas, quels que soient ses paramètres.
+            // Le fallback JS implémentait déjà la vraie séparation R/T
+            // dépendante de λ.
+            "dichroic-mirror" => {
+                let cutoff = obs.params["cutoffWL"].as_f64().unwrap_or(550.0);
+                let mode = obs.params["mode"].as_str().unwrap_or("reflects-below");
+                let sharpness = obs.params["sharpness"].as_f64().unwrap_or(20.0);
+                let mirror_angle = obs.params["angle"].as_f64().unwrap_or(45.0).to_radians();
+
+                let sigmoid = |w: f64, c0: f64, sh: f64| 1.0 / (1.0 + (-(w - c0) / (sh / 4.0)).exp());
+
+                let (t_val, r_val) = match mode {
+                    "reflects-below" => {
+                        let t = sigmoid(wl, cutoff, sharpness);
+                        (t, 1.0 - t)
+                    }
+                    "reflects-above" => {
+                        let t = 1.0 - sigmoid(wl, cutoff, sharpness);
+                        (t, 1.0 - t)
+                    }
+                    "reflects-band" => {
+                        let d = (wl - cutoff).abs();
+                        let r = (-d * d / (2.0 * sharpness * sharpness)).exp();
+                        (1.0 - r, r)
+                    }
+                    _ => {
+                        // "transmits-band"
+                        let d = (wl - cutoff).abs();
+                        let t = (-d * d / (2.0 * sharpness * sharpness)).exp();
+                        (t, 1.0 - t)
+                    }
+                };
+
+                let incident_intensity = intensity;
+                if r_val > 0.5 {
+                    let reflected_angle = 2.0 * mirror_angle - angle;
+                    if t_val > 0.05 {
+                        secondary_rays.push(PendingRay {
+                            x,
+                            y,
+                            angle,
+                            wl,
+                            intensity: incident_intensity * t_val,
+                        });
+                    }
+                    angle = reflected_angle;
+                    intensity *= r_val;
+                    intersections.push(simple_intersection(x, y, "reflection"));
+                } else {
+                    if r_val > 0.05 {
+                        secondary_rays.push(PendingRay {
+                            x,
+                            y,
+                            angle: 2.0 * mirror_angle - angle,
+                            wl,
+                            intensity: incident_intensity * r_val,
+                        });
+                    }
+                    intensity *= t_val;
+                    intersections.push(simple_intersection(x, y, "refraction"));
                 }
             }
 
@@ -419,6 +631,7 @@ fn trace_single_ray(
         segments,
         wl,
         intensity,
+        secondary: false,
     }
 }
 
@@ -455,7 +668,7 @@ fn compute_conjugate_images(
     }
 }
 
-fn ms_elapsed(t0: &std::time::Instant) -> f64 {
+fn ms_elapsed(t0: &web_time::Instant) -> f64 {
     t0.elapsed().as_secs_f64() * 1000.0
 }
 
@@ -681,6 +894,253 @@ mod tests {
             (result.images[0].x - 200.0).abs() < 1.0,
             "Image attendue à x=200 (lens.x + d_img=100), obtenu {}",
             result.images[0].x
+        );
+    }
+
+    #[test]
+    fn mirror_reflectance_reduces_intensity() {
+        // FIX : reflectance déclarée dans l'UI mais jamais lue par le
+        // moteur — un miroir à 50% se comportait comme un miroir parfait.
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "point" }),
+        );
+        let mirror = make_component(
+            "mirror", 100.0, 0.0,
+            json!({ "angle": 45.0, "reflectance": 0.5 }),
+        );
+        let components = vec![source, mirror];
+        let opts = TraceOptions { num_rays: 5, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        let hit_mirror = result.rays.iter().any(|r| r.intensity < 0.9);
+        assert!(
+            hit_mirror,
+            "au moins un rayon doit avoir une intensité réduite après le miroir (reflectance=0.5)"
+        );
+    }
+
+    #[test]
+    fn lens_produces_secondary_reflected_ray() {
+        // FIX : aucune réflexion partielle sur une lentille — 100% de
+        // l'intensité passait toujours, aucun rayon secondaire.
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 2.0, "sourceType": "parallel", "beamDiameter": 5.0 }),
+        );
+        let lens = make_component(
+            "lens", 100.0, 0.0,
+            json!({ "focalLength": 50.0, "diameter": 100.0, "material": "BK7" }),
+        );
+        let components = vec![source, lens];
+        let opts = TraceOptions { num_rays: 3, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        assert!(
+            result.rays.iter().any(|r| r.secondary),
+            "une lentille BK7 en incidence quasi normale doit réfléchir ~4% \
+             et générer un rayon secondaire (intensité source assez forte ici)"
+        );
+        // Le rayon primaire doit avoir perdu un peu d'intensité (T<1)
+        assert!(
+            result.rays.iter().any(|r| !r.secondary && r.intensity < 2.0),
+            "le rayon primaire doit être atténué par la transmission de Fresnel (T<1)"
+        );
+    }
+
+    #[test]
+    fn screen_sensitivity_scales_detected_intensity() {
+        // FIX : sensitivity/detectorType déclarés dans l'UI mais jamais
+        // lus — un écran à sensibilité 0.2 "détectait" comme à 1.0.
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "beamDiameter": 5.0 }),
+        );
+        let screen = make_component(
+            "screen", 100.0, 0.0,
+            json!({ "height": 200.0, "sensitivity": 0.2, "detectorType": "CCD" }),
+        );
+        let components = vec![source, screen];
+        let opts = TraceOptions { num_rays: 3, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        let detection = result.intersections.iter().find(|i| i.kind == "detection-ccd");
+        assert!(detection.is_some(), "detectorType='CCD' doit produire le type 'detection-ccd'");
+        let detected_i = detection.unwrap().intensity.expect("intensité détectée absente");
+        assert!(
+            (detected_i - 0.2).abs() < 1e-6,
+            "intensité détectée attendue ≈0.2 (1.0 × sensitivity 0.2), obtenu {detected_i}"
+        );
+    }
+
+    #[test]
+    fn blocker_circle_shape_differs_from_rectangle() {
+        // FIX : shape déclarée dans l'UI mais jamais lue — un obstacle
+        // "circulaire" bloquait toujours comme une bande verticale pleine
+        // hauteur, identique à "rectangle".
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "point" }),
+        );
+        let blocker = make_component(
+            "blocker", 100.0, 0.0,
+            json!({ "shape": "circle", "radius": 5.0, "height": 200.0 }),
+        );
+        let screen = make_component("screen", 300.0, 0.0, json!({ "height": 400.0 }));
+        let components = vec![source, blocker, screen];
+        let opts = TraceOptions { num_rays: 9, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        // Avec un petit rayon (5px) et une source point à large éventail,
+        // certains rayons doivent manquer le disque et atteindre l'écran —
+        // un obstacle "rectangle" de même hauteur (200) les aurait tous bloqués.
+        let reaches_screen = result.intersections.iter().any(|i| i.kind.starts_with("detection"));
+        assert!(
+            reaches_screen,
+            "un obstacle circulaire de petit rayon ne doit pas bloquer tous les rayons \
+             comme le ferait un rectangle de même hauteur"
+        );
+    }
+
+    #[test]
+    fn blocker_reflective_bounces_ray() {
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "beamDiameter": 5.0 }),
+        );
+        let blocker = make_component(
+            "blocker", 100.0, 0.0,
+            json!({ "shape": "rectangle", "height": 60.0, "reflective": true }),
+        );
+        let components = vec![source, blocker];
+        let opts = TraceOptions { num_rays: 3, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        let reflected = result.intersections.iter().any(|i| i.kind == "reflection");
+        assert!(reflected, "reflective=true doit produire une intersection de type 'reflection'");
+    }
+
+    #[test]
+    fn dichroic_mirror_is_recognized_as_obstacle() {
+        // FIX critique : absent de la liste des obstacles reconnus —
+        // un rayon le traversait comme s'il n'existait pas.
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "wavelength": 450.0, "beamDiameter": 5.0 }),
+        );
+        let dichroic = make_component(
+            "dichroic-mirror", 100.0, 0.0,
+            json!({ "cutoffWL": 550.0, "mode": "reflects-below", "angle": 45.0, "sharpness": 20.0 }),
+        );
+        let components = vec![source, dichroic];
+        let opts = TraceOptions { num_rays: 3, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        // λ=450nm < cutoff 550nm en mode "reflects-below" → doit réfléchir,
+        // donc dévier fortement l'angle du rayon (pas continuer tout droit).
+        let has_interaction = result
+            .intersections
+            .iter()
+            .any(|i| i.kind == "reflection" || i.kind == "refraction");
+        assert!(
+            has_interaction,
+            "le miroir dichroïque doit maintenant interagir avec le rayon"
+        );
+    }
+
+    #[test]
+    fn filter_transmittance_attenuates_surviving_ray() {
+        // FIX : "transmittance" (max) jamais appliquée — un filtre à 50%
+        // laissait passer 100% de l'intensité sur sa longueur d'onde centrale.
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "wavelength": 550.0, "beamDiameter": 5.0 }),
+        );
+        let filter = make_component(
+            "filter", 100.0, 0.0,
+            json!({ "centerWL": 550.0, "bandwidth": 100.0, "transmittance": 0.5 }),
+        );
+        let components = vec![source, filter];
+        let opts = TraceOptions { num_rays: 1, ray_length: 1200.0, aberrations: false };
+        let result = trace(&components, &opts);
+
+        assert_eq!(result.rays.len(), 1);
+        assert!(
+            (result.rays[0].intensity - 0.5).abs() < 0.01,
+            "à la longueur d'onde centrale, l'intensité doit être ≈0.5 (transmittance max), obtenu {}",
+            result.rays[0].intensity
+        );
+    }
+
+    #[test]
+    fn prism_orientation_flips_deviation_sign() {
+        // FIX : orientation déclarée dans l'UI mais jamais lue.
+        let base_params = |orientation: f64| {
+            json!({ "apexAngle": 60.0, "material": "BK7", "orientation": orientation })
+        };
+        let source = make_component(
+            "source", 0.0, 0.0,
+            json!({ "intensity": 1.0, "sourceType": "parallel", "wavelength": 450.0, "beamDiameter": 2.0 }),
+        );
+
+        let prism0 = make_component("prism", 100.0, 0.0, base_params(0.0));
+        let result0 = trace(&[source_clone(&source), prism0], &TraceOptions { num_rays: 1, ray_length: 1200.0, aberrations: false });
+
+        let prism180 = make_component("prism", 100.0, 0.0, base_params(180.0));
+        let result180 = trace(&[source_clone(&source), prism180], &TraceOptions { num_rays: 1, ray_length: 1200.0, aberrations: false });
+
+        let end_y_0 = result0.rays[0].segments.last().unwrap().y;
+        let end_y_180 = result180.rays[0].segments.last().unwrap().y;
+
+        assert!(
+            (end_y_0 - 0.0).abs() > 1.0,
+            "orientation=0° doit dévier le rayon (loin de y=0), obtenu y={end_y_0}"
+        );
+        assert!(
+            end_y_0 * end_y_180 < 0.0,
+            "orientation=180° doit dévier le rayon dans le sens opposé à orientation=0°, \
+             obtenu y0={end_y_0} y180={end_y_180}"
+        );
+    }
+
+    fn source_clone(c: &Component) -> Component {
+        Component { id: c.id.clone(), kind: c.kind.clone(), x: c.x, y: c.y, params: c.params.clone() }
+    }
+
+    #[test]
+    fn conical_source_type_varies_angle_and_offset() {
+        let angles = get_ray_angles("conical", 5, &json!({ "coneAngle": 20.0, "beamDiameter": 40.0 }));
+        assert!(
+            angles.iter().any(|(_, a, _)| a.abs() > 1e-6),
+            "conical doit produire des angles non nuls, contrairement à parallel"
+        );
+        let offsets: Vec<f64> = angles.iter().map(|(o, _, _)| *o).collect();
+        assert!(offsets[0] < 0.0 && *offsets.last().unwrap() > 0.0, "conical doit aussi étaler les origines");
+    }
+
+    #[test]
+    fn led_source_type_produces_multiple_wavelengths() {
+        let wls = get_wavelengths(&json!({ "wavelength": 630.0, "sourceType": "led", "ledBandwidth": 30.0 }));
+        assert_eq!(wls.len(), 5, "une LED doit échantillonner plusieurs longueurs d'onde autour de λ");
+        assert!(wls.iter().any(|(w, _)| (w - 630.0).abs() < 1e-6), "la longueur d'onde centrale doit être présente");
+    }
+
+    #[test]
+    fn blackbody_source_type_shifts_with_temperature() {
+        let cool = get_wavelengths(&json!({ "sourceType": "blackbody", "temperature": 2000.0 }));
+        let hot = get_wavelengths(&json!({ "sourceType": "blackbody", "temperature": 8000.0 }));
+        assert_eq!(cool.len(), 7);
+        assert_eq!(hot.len(), 7);
+
+        // Pic d'intensité relative : doit se déplacer vers le bleu (indices
+        // plus petits = longueurs d'onde plus courtes) quand T augmente —
+        // loi du déplacement de Wien, qualitativement.
+        let peak_idx = |vals: &[(f64, f64)]| {
+            vals.iter().enumerate().max_by(|a, b| a.1 .1.partial_cmp(&b.1 .1).unwrap()).unwrap().0
+        };
+        assert!(
+            peak_idx(&hot) <= peak_idx(&cool),
+            "le pic d'émission doit se déplacer vers les courtes longueurs d'onde quand T augmente"
         );
     }
 }

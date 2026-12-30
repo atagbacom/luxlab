@@ -82,7 +82,7 @@ impl PMLProfile {
 }
 
 pub fn run_fdtd(p: &FDTDParams) -> FDTDResult {
-    let t0 = std::time::Instant::now();
+    let t0 = web_time::Instant::now();
     let n = p.grid_size.max(32).min(256);
     let nt = p.steps.max(10).min(2000);
 

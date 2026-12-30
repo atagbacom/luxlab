@@ -257,6 +257,78 @@ describe('FieldPropagator — cas limites', () => {
   })
 })
 
+describe('FieldPropagator — sources multiples (superposition incohérente)', () => {
+  // FIX : une seule source était jamais prise en compte (buildPipeline
+  // faisait sorted.find(c => c.type==='source')) — la lumière d'une 2e
+  // source était purement ignorée, même dans des templates fournis
+  // (ex. "corps noir" à 2 sources).
+
+  function makeSource2(x: number, y: number, sourceType = 'parallel', wavelength = 550) {
+    return {
+      id: 'src-2', type: 'source', x, y,
+      params: { wavelength, intensity: 1.0, sourceType, beamDiameter: 40 },
+    }
+  }
+
+  it('produit un profil de champ par source (2 sources × 1 écran → 2)', () => {
+    const components = [makeSource(0), makeSource2(0, 260), makeScreen(500)]
+    const result = propagateField(components, { scale: 1.0 })
+    expect(result.fieldProfiles).toHaveLength(2)
+  })
+
+  it('génère des rayons représentatifs pour chaque source', () => {
+    const single = propagateField([makeSource(0), makeScreen(500)], { scale: 1.0 })
+    const double = propagateField([makeSource(0), makeSource2(0, 260), makeScreen(500)], { scale: 1.0 })
+    expect(double.rays.length).toBe(single.rays.length * 2)
+  })
+
+  it('le profil combiné diffère de celui de chaque source seule quand les types diffèrent', () => {
+    const pointOnly     = propagateField([makeSource(0, 'point', 550), makeScreen(500)], { scale: 1.0 })
+    const parallelOnly  = propagateField([makeSource(0, 'parallel', 550), makeScreen(500)], { scale: 1.0 })
+    const both          = propagateField(
+      [makeSource(0, 'point', 550), makeSource2(0, 220, 'parallel', 550), makeScreen(500)],
+      { scale: 1.0 }
+    )
+
+    const profilePoint    = pointOnly.waveResults.youngProfile ?? []
+    const profileParallel = parallelOnly.waveResults.youngProfile ?? []
+    const profileBoth     = both.waveResults.youngProfile ?? []
+
+    expect(profileBoth.length).toBeGreaterThan(0)
+    const diffFromPoint = profileBoth.reduce(
+      (s, p, i) => s + (p.I - (profilePoint[i]?.I ?? 0)) ** 2, 0
+    )
+    const diffFromParallel = profileBoth.reduce(
+      (s, p, i) => s + (p.I - (profileParallel[i]?.I ?? 0)) ** 2, 0
+    )
+    expect(diffFromPoint).toBeGreaterThan(0.001)
+    expect(diffFromParallel).toBeGreaterThan(0.001)
+  })
+
+  it('chaque source ne voit que les éléments situés après elle (pas de crash, résultat cohérent)', () => {
+    const components = [
+      makeSource(0),
+      makeLens(100, 50, 40),
+      makeSource2(150, 220),   // après la lentille — ne doit pas la traverser
+      makeScreen(500),
+    ]
+    expect(() => propagateField(components, { scale: 1.0 })).not.toThrow()
+    const result = propagateField(components, { scale: 1.0 })
+    expect(result.fieldProfiles).toHaveLength(2)
+  })
+
+  it('un cas à une seule source reste identique au comportement précédent', () => {
+    // Non-régression : avec une seule source, la somme incohérente et
+    // la renormalisation ne doivent rien changer au résultat mono-source.
+    const components = [makeSource(0), makeSlit(200), makeScreen(500)]
+    const result = propagateField(components, { scale: 1.0 })
+    expect(result.fieldProfiles).toHaveLength(1)
+    expect(result.waveResults.youngProfile).toBeDefined()
+    const maxI = Math.max(...(result.waveResults.youngProfile ?? []).map((p) => p.I))
+    expect(maxI).toBeCloseTo(1.0, 5)
+  })
+})
+
 describe('EngineOrchestrator — détection des domaines', () => {
   // Test indirect via propagateField — l'orchestrateur appelle propagateField
   // quand géo + onde sont présents

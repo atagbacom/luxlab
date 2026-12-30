@@ -64,7 +64,9 @@ export interface RaySegment {
 export interface Intersection {
     x: number
     y: number
-    type: 'refraction' | 'reflection' | 'dispersion' | 'detection' | 'blocked' | 'vignetting'
+    type: 'refraction' | 'reflection' | 'dispersion' | 'detection' | 'detection-ccd'
+        | 'detection-pd' | 'detection-eye' | 'blocked' | 'vignetting'
+    intensity?: number     // intensité détectée (écran) — sensitivity déjà appliquée
 }
 
 export interface ConjugateImage {

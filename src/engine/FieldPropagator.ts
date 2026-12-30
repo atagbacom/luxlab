@@ -267,11 +267,8 @@ function computeInterfrange(profile: { y: number; I: number }[]): number {
 
 function buildPipeline(
   components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>
-): { elements: PipelineElement[]; wavelength: number } {
+): { sources: PipelineElement[]; downstream: PipelineElement[] } {
   const sorted = [...components].sort((a, b) => a.x - b.x)
-
-  const source = sorted.find((c) => c.type === 'source')
-  const wavelength = Number(source?.params?.wavelength ?? 550)
 
   const elements: PipelineElement[] = sorted
     .filter((c) => [
@@ -286,7 +283,10 @@ function buildPipeline(
       componentId: c.id,
     }))
 
-  return { elements, wavelength }
+  return {
+    sources: elements.filter((e) => e.type === 'source'),
+    downstream: elements.filter((e) => e.type !== 'source'),
+  }
 }
 
 function mapType(uiType: string): PipelineElementType {
@@ -323,149 +323,184 @@ export function propagateField(
     pipelineStages: [],
   }
 
-  const { elements, wavelength } = buildPipeline(components)
-  if (elements.length === 0) {
+  const { sources, downstream } = buildPipeline(components)
+  if (sources.length === 0) {
     result.durationMs = performance.now() - t0
     return result
   }
 
-  const sourceEl = elements.find((e) => e.type === 'source')
-  if (!sourceEl) {
-    result.durationMs = performance.now() - t0
-    return result
-  }
+  // ── Superposition multi-sources ────────────────────────────────
+  // FIX : une seule source était jamais prise en compte (sorted.find),
+  // la lumière d'une 2e source était purement et simplement ignorée —
+  // même les templates fournis (ex. "corps noir" à 2 sources) ne
+  // pouvaient pas être simulés correctement en optique ondulatoire.
+  //
+  // Chaque source est propagée INDÉPENDAMMENT à travers les éléments
+  // situés après elle (même convention que le moteur géométrique), et
+  // les INTENSITÉS (pas les amplitudes) sont sommées à chaque écran.
+  // Choix physique délibéré : deux sources réelles indépendantes
+  // (deux lampes, deux corps noirs à températures différentes) n'ont
+  // aucune relation de phase fixe entre elles — leur lumière est
+  // incohérente, donc aucun terme d'interférence croisé ne doit
+  // apparaître entre DEUX sources distinctes (contrairement aux deux
+  // fentes d'une même source, qui elles restent cohérentes entre elles
+  // et continuent de produire de vraies franges via applySlit).
+  //
+  // Limite connue, pas corrigée ici : le champ est toujours calculé
+  // centré en y=0 quelle que soit la position Y réelle de la source
+  // sur le canvas (limitation déjà présente en mono-source) — deux
+  // sources décalées verticalement sont donc sommées comme si elles
+  // étaient alignées sur le même axe.
+  const screenIntensity = new Map<string, { y: number; I: number }[]>()
+  const screenMeta = new Map<string, { x: number; height: number }>()
 
-  // Initialiser le champ à la source
-  let field = initSourceField(sourceEl.params, wavelength, sourceEl.x)
+  for (const sourceEl of sources) {
+    const wavelength = Number(sourceEl.params.wavelength ?? 550)
+    const elementsForSource = downstream.filter((e) => e.x > sourceEl.x)
 
-  result.pipelineStages.push({
-    elementType: 'source',
-    x: sourceEl.x,
-    outputField: { ...field, samples: field.samples.slice(0, 16) },   // aperçu limité
-    physicsNote: `Source ${sourceEl.params.sourceType ?? 'parallel'} à λ=${wavelength}nm`,
-  })
+    let field = initSourceField(sourceEl.params, wavelength, sourceEl.x)
 
-  // Parcourir chaque élément du pipeline dans l'ordre des x
-  let prevX = sourceEl.x
+    result.pipelineStages.push({
+      elementType: 'source',
+      x: sourceEl.x,
+      outputField: { ...field, samples: field.samples.slice(0, 16) },   // aperçu limité
+      physicsNote: `Source ${sourceEl.params.sourceType ?? 'parallel'} à λ=${wavelength}nm`,
+    })
 
-  for (const el of elements) {
-    if (el.type === 'source') continue
+    let prevX = sourceEl.x
 
-    // ── 1. Propagation libre depuis l'élément précédent ──────────
-    const distPx = el.x - prevX
-    const distMm = distPx * scale
+    for (const el of elementsForSource) {
+      // ── 1. Propagation libre depuis l'élément précédent ──────────
+      const distPx = el.x - prevX
+      const distMm = distPx * scale
 
-    if (distMm > 0.1) {
-      const beforeProp = field
-      field = propagateFree(field, distMm)
-      result.pipelineStages.push({
-        elementType: 'propagation',
-        x: el.x,
-        inputField: { ...beforeProp, samples: beforeProp.samples.slice(0, 16) },
-        outputField: { ...field, samples: field.samples.slice(0, 16) },
-        physicsNote: `Propagation libre ${distMm.toFixed(1)} mm (Fresnel paraxial)`,
-      })
-    }
-
-    // ── 2. Appliquer l'élément optique ───────────────────────────
-    const inputField = field
-
-    switch (el.type) {
-      case 'thin-lens': {
-        const f = Number(el.params.focalLength ?? 50) * scale   // px → mm
-        const diam = Number(el.params.diameter ?? 40) * scale
-        field = applyThinLens(field, f, diam)
+      if (distMm > 0.1) {
+        const beforeProp = field
+        field = propagateFree(field, distMm)
         result.pipelineStages.push({
-          elementType: 'thin-lens',
+          elementType: 'propagation',
           x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
+          inputField: { ...beforeProp, samples: beforeProp.samples.slice(0, 16) },
           outputField: { ...field, samples: field.samples.slice(0, 16) },
-          physicsNote: `Lentille mince f=${f.toFixed(1)}mm, D=${diam.toFixed(1)}mm — phase quadratique exp(-iπy²/λf)`,
+          physicsNote: `Propagation libre ${distMm.toFixed(1)} mm (Fresnel paraxial)`,
         })
-        break
       }
 
-      case 'slit': {
-        // FIX v1 : en v1 la séparation et la largeur de fente n'avaient
-        // AUCUN effet sur le tracé de rayons géométrique.
-        // Ici, elles masquent réellement le champ — l'interférence
-        // est le résultat de la vraie diffraction Fresnel.
-        const d = Number(el.params.separation ?? 0.5)   // mm (déjà en mm dans les params)
-        const a = Number(el.params.slitWidth ?? 0.1)
-        field = applySlit(field, d, a)
-        result.pipelineStages.push({
-          elementType: 'slit',
-          x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
-          outputField: { ...field, samples: field.samples.slice(0, 16) },
-          physicsNote: `Fentes de Young : d=${d}mm, a=${a}mm — masque amplitude`,
-        })
-        break
-      }
+      // ── 2. Appliquer l'élément optique ───────────────────────────
+      const inputField = field
 
-      case 'filter': {
-        const centerWl = Number(el.params.centerWL ?? 550)
-        const bandwidth = Number(el.params.bandwidth ?? 50)
-        const maxT = Number(el.params.transmittance ?? 1.0)
-        field = applySpectralFilter(field, centerWl, bandwidth, maxT)
-        result.pipelineStages.push({
-          elementType: 'filter',
-          x: el.x,
-          physicsNote: `Filtre λ₀=${centerWl}nm, Δλ=${bandwidth}nm — transmission gaussienne`,
-        })
-        break
-      }
-
-      case 'screen': {
-        // Capture le profil d'intensité à cet écran
-        const profile = fieldToIntensity(field)
-        const interfrange = computeInterfrange(profile)
-
-        result.fieldProfiles.push({ ...field })
-
-        // Met à jour waveResults pour le FormulaPanel et les graphes
-        result.waveResults.youngProfile = profile
-        if (interfrange > 0) {
-          result.waveResults.interfrange = interfrange
+      switch (el.type) {
+        case 'thin-lens': {
+          const f = Number(el.params.focalLength ?? 50) * scale   // px → mm
+          const diam = Number(el.params.diameter ?? 40) * scale
+          field = applyThinLens(field, f, diam)
+          result.pipelineStages.push({
+            elementType: 'thin-lens',
+            x: el.x,
+            inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
+            outputField: { ...field, samples: field.samples.slice(0, 16) },
+            physicsNote: `Lentille mince f=${f.toFixed(1)}mm, D=${diam.toFixed(1)}mm — phase quadratique exp(-iπy²/λf)`,
+          })
+          break
         }
-        result.waveResults.screenX = el.x
-        result.waveResults.screenY = 0
-        result.waveResults.screenH = Number(el.params.height ?? 80)
 
-        result.pipelineStages.push({
-          elementType: 'screen',
-          x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
-          physicsNote: `Écran — profil I(y) enregistré, interfrange=${interfrange.toFixed(4)}mm`,
-        })
+        case 'slit': {
+          // FIX v1 : en v1 la séparation et la largeur de fente n'avaient
+          // AUCUN effet sur le tracé de rayons géométrique.
+          // Ici, elles masquent réellement le champ — l'interférence
+          // est le résultat de la vraie diffraction Fresnel.
+          const d = Number(el.params.separation ?? 0.5)   // mm (déjà en mm dans les params)
+          const a = Number(el.params.slitWidth ?? 0.1)
+          field = applySlit(field, d, a)
+          result.pipelineStages.push({
+            elementType: 'slit',
+            x: el.x,
+            inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
+            outputField: { ...field, samples: field.samples.slice(0, 16) },
+            physicsNote: `Fentes de Young : d=${d}mm, a=${a}mm — masque amplitude`,
+          })
+          break
+        }
 
-        // Génère des rayons représentatifs pour l'affichage canvas
-        const sourceComp = components.find((c) => c.type === 'source')
-        if (sourceComp) {
+        case 'filter': {
+          const centerWl = Number(el.params.centerWL ?? 550)
+          const bandwidth = Number(el.params.bandwidth ?? 50)
+          const maxT = Number(el.params.transmittance ?? 1.0)
+          field = applySpectralFilter(field, centerWl, bandwidth, maxT)
+          result.pipelineStages.push({
+            elementType: 'filter',
+            x: el.x,
+            physicsNote: `Filtre λ₀=${centerWl}nm, Δλ=${bandwidth}nm — transmission gaussienne`,
+          })
+          break
+        }
+
+        case 'screen': {
+          // Capture le profil d'intensité de CETTE source à cet écran
+          const profile = fieldToIntensity(field)
+
+          result.fieldProfiles.push({ ...field })
+
+          const existing = screenIntensity.get(el.componentId)
+          if (existing && existing.length === profile.length) {
+            for (let i = 0; i < profile.length; i++) existing[i].I += profile[i].I
+          } else {
+            screenIntensity.set(el.componentId, profile.map((p) => ({ ...p })))
+          }
+          screenMeta.set(el.componentId, { x: el.x, height: Number(el.params.height ?? 80) })
+
+          result.pipelineStages.push({
+            elementType: 'screen',
+            x: el.x,
+            inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
+            physicsNote: `Écran — profil I(y) de cette source enregistré (sommé avec les autres sources)`,
+          })
+
+          // Génère des rayons représentatifs pour l'affichage canvas
           const numRays = 7
           for (let r = 0; r < numRays; r++) {
             const t = r / (numRays - 1)
             const offY = (t - 0.5) * 60
             result.rays.push({
-              segments: [{ x: sourceComp.x + 22, y: sourceComp.y + offY }, { x: el.x, y: el.y + offY * 0.8 }],
+              segments: [{ x: sourceEl.x + 22, y: sourceEl.y + offY }, { x: el.x, y: el.y + offY * 0.8 }],
               wl: wavelength,
               intensity: 0.6,
             })
           }
+          break
         }
-        break
+
+        default:
+          // Éléments non modélisés → propagation transparente (pass-through)
+          result.pipelineStages.push({
+            elementType: el.type as PipelineElementType,
+            x: el.x,
+            physicsNote: `${el.type} — non modélisé, champ inchangé`,
+          })
       }
 
-      default:
-        // Éléments non modélisés → propagation transparente (pass-through)
-        result.pipelineStages.push({
-          elementType: el.type as PipelineElementType,
-          x: el.x,
-          physicsNote: `${el.type} — non modélisé, champ inchangé`,
-        })
+      prevX = el.x
     }
+  }
 
-    prevX = el.x
+  // ── Finalisation : profil d'intensité combiné (toutes sources) ──
+  // Un seul écran "canonique" alimente waveResults (même convention
+  // qu'avant : le dernier écran traité l'emporte s'il y en a plusieurs).
+  for (const [componentId, combined] of screenIntensity) {
+    const maxI = combined.reduce((m, p) => Math.max(m, p.I), 1e-30)
+    const normalized = combined.map((p) => ({ y: p.y, I: p.I / maxI }))
+    const interfrange = computeInterfrange(normalized)
+    const meta = screenMeta.get(componentId)
+
+    result.waveResults.youngProfile = normalized
+    if (interfrange > 0) {
+      result.waveResults.interfrange = interfrange
+    }
+    if (meta) {
+      result.waveResults.screenX = meta.x
+      result.waveResults.screenY = 0
+      result.waveResults.screenH = meta.height
+    }
   }
 
   result.durationMs = performance.now() - t0

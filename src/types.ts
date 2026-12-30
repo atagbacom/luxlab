@@ -70,6 +70,54 @@ export interface ValidationRule {
     resultKey?: string                 // pour 'result-exists'
 }
 
+// Réglage proposé dans le panneau du TP : l'élève n'a pas à chercher
+// le composant sur le banc, ce qui compte surtout sur téléphone.
+export interface StepControl {
+    label: string
+    unit: string
+    min: number
+    max: number
+    step: number
+    read: (components: LabComponent[]) => number
+    write: (components: LabComponent[], value: number) => LabComponent[]
+}
+
+export interface LabComponent {
+    id: string
+    type: string
+    x: number
+    y: number
+    params: Record<string, unknown>
+}
+
+export interface MeasureRow { x: number; y: number }
+
+export interface LineFit { slope: number; intercept: number }
+
+export type StepQuestion =
+    // Prédiction : aucune réponse n'est refusée, elle sera relue à la fin.
+    | { kind: 'choice'; prompt: string; options: string[]; expected: string }
+    | { kind: 'text'; prompt: string; minLength: number }
+    | {
+        kind: 'number'; prompt: string; unit: string
+        expected: (ctx: ValidationContext) => number
+        tolerance: number                  // relative
+    }
+    | {
+        kind: 'table'; prompt: string; minRows: number
+        x: { label: string; unit: string; read: (components: LabComponent[]) => number }
+        y: { label: string; unit: string }
+        theory: (x: number, ctx: ValidationContext) => number
+        tolerance: number                  // relative
+        floor?: number                     // tolérance absolue minimale
+        plot: {
+            xLabel: string; yLabel: string
+            x: (row: MeasureRow) => number; y: (row: MeasureRow) => number
+        }
+    }
+
+export type StepAnswer = string | MeasureRow[]
+
 export interface ExperienceStep {
     id: number
     title: string
@@ -78,6 +126,9 @@ export interface ExperienceStep {
     validate: ValidationRule
     onSuccess: string
     onError: string
+    controls?: StepControl[]
+    question?: StepQuestion
+    view?: 'canvas' | 'results'            // onglet utile sur téléphone
 }
 
 export interface FinalAssessment {
@@ -99,6 +150,8 @@ export interface ExperienceDef {
     steps: ExperienceStep[]
     finalAssessment?: FinalAssessment
     pluginId?: string
+    components?: LabComponent[]            // montage chargé au démarrage
+    level?: string                         // public visé, affiché dans la liste
 }
 
 export interface ExperienceProgress {
@@ -108,6 +161,8 @@ export interface ExperienceProgress {
     completed: boolean
     assessmentAnswer?: number | string
     assessmentCorrect?: boolean
+    answers?: Record<number, StepAnswer>
+    failedAttempts?: Record<number, number>   // step.id -> essais ratés
 }
 
 // ─── Templates (montages pré-configurés, déclarés par les plugins) ─
@@ -134,7 +189,7 @@ export interface TemplateDef {
 // ─── Validation context (état courant passé aux validateurs) ─────
 
 export interface ValidationContext {
-    components: Array<{ id: string; type: string; params: Record<string, unknown> }>
+    components: Array<{ id: string; type: string; x?: number; y?: number; params: Record<string, unknown> }>
     isRunning: boolean
     measurements: Measurement[]
     scale: number   // mm/px

@@ -1,471 +1,454 @@
 // ─── FieldPropagator.ts ──────────────────────────────────────────
-// Cœur de l'architecture v2. Résout le péché originel de LuxLab v1 :
-// chaque moteur (géo, onde, spectro...) démarrait de zéro avec les
-// paramètres bruts des composants, sans tenir compte de ce que les
-// moteurs précédents avaient calculé.
+// Optique scalaire paraxiale à une dimension (diffraction de Fresnel).
 //
-// Le FieldPropagator :
-// 1. Construit une séquence ordonnée d'éléments optiques (pipeline)
-// 2. Calcule le champ E complexe à la sortie de chaque élément
-// 3. Passe ce champ à l'élément suivant comme entrée
-// 4. Produit un résultat couplé géo + onde utilisable par tous les panneaux
+// Entre deux ouvertures (source, fentes, monture de lentille), espaces
+// libres et lentilles sont réunis dans une matrice ABCD, puis le champ
+// est propagé par l'intégrale de Collins :
 //
-// Modèle physique : optique scalaire paraxiale (approximation de Fresnel).
-// Le champ E(y) à un plan est un tableau de nombres complexes.
-// La propagation libre sur une distance d est une convolution avec
-// le noyau de Fresnel h(y) = exp(iπy²/λd).
-// Les lentilles appliquent une phase quadratique exp(-iπy²/λf).
+//   E₂(y₂) = 1/√(λB) ∫ E₁(y₁) exp[iπ/(λB)·(A·y₁² − 2y₁y₂ + D·y₂²)] dy₁
 //
-// Cette approche permet de simuler correctement :
-// - Source → Lentille → Fentes de Young → Écran (couplage géo+onde)
-// - Source → Filtre → Spectromètre (filtre réellement appliqué)
-// - Source → Polariseur → Lentille → Détecteur
+// Le pas d'échantillonnage est choisi pour chaque intégrale à partir de
+// la variation maximale de phase. Un pas fixe (20 mm / 512) créait des
+// répliques des franges : 752 µm affichés au lieu de 329 µm.
 //
-// Référence : Goodman, "Introduction to Fourier Optics", 4th ed.
-//             ch. 4 (Fresnel diffraction) et ch. 5 (optique de Fourier)
+// Références : Goodman, Introduction to Fourier Optics, ch. 4-5 ;
+//              Collins, J. Opt. Soc. Am. 60, 1168 (1970).
 
 import type {
-  PipelineElement,
-  PipelineElementType,
-  FieldProfile1D,
-  ComplexSample,
-  CoupledSimResult,
+  ComplexSample, CoupledSimResult, FieldProfile1D, PipelineElement, PipelineElementType,
 } from './types'
 
-// ─── Constantes ──────────────────────────────────────────────────
+type InputComponent = { id: string; type: string; x: number; y: number; params: Record<string, unknown> }
 
-const N_SAMPLES = 512    // nombre d'échantillons du champ (puissance de 2 pour FFT future)
-const HALF_H_MM = 10.0   // demi-hauteur simulée (mm)
+// Matrice de transfert paraxiale depuis la dernière ouverture.
+interface Abcd { A: number; B: number; C: number; D: number }
 
-// ─── Arithmétique complexe ────────────────────────────────────────
+interface Segment { lo: number; hi: number }
 
-function cmul(a: ComplexSample, b: ComplexSample): ComplexSample {
+interface Plane {
+  support: Segment[]          // zones transparentes (mm)
+  half: number                // demi-largeur du support (mm)
+  feature: number             // plus petite ouverture (mm), fixe la diffraction
+  amplitude?: (y: number) => number   // source uniquement
+  hop?: { from: Plane; m: Abcd; factor: number }
+  need: number                // variation de phase à résoudre (mm⁻¹, × λ)
+  y: number[]; w: number[]; re: number[]; im: number[]
+}
+
+interface ScreenView { half: number; n: number }
+
+const DEFAULT_HALF_MM = 10
+const DEFAULT_SAMPLES = 512
+const MAX_SOURCE_SAMPLES = 3000
+const MAX_SCREEN_SAMPLES = 4096
+const MAX_DISPLAY_SAMPLES = 1024
+
+const free = (m: Abcd, L: number): Abcd => ({ A: m.A + L * m.C, B: m.B + L * m.D, C: m.C, D: m.D })
+const lens = (m: Abcd, f: number): Abcd => ({ A: m.A, B: m.B, C: m.C - m.A / f, D: m.D - m.B / f })
+const IDENTITY: Abcd = { A: 1, B: 0, C: 0, D: 1 }
+
+const num = (v: unknown, fallback: number): number => {
+  const n = Number(v ?? fallback)
+  return Number.isFinite(n) ? n : fallback
+}
+
+// ─── Source ──────────────────────────────────────────────────────
+
+function sourcePlane(params: Record<string, unknown>): Plane {
+  const beamHalf = Math.max(num(params.beamDiameter, 40) / 20, 0.05)
+  const waist = Math.max(num(params.waist, 20) / 10, 0.05)
+  let half = beamHalf
+  let feature = 2 * beamHalf
+  let amplitude: (y: number) => number = () => 1
+
+  if (params.sourceType === 'point') {
+    const sigma = 0.2
+    half = 4 * sigma; feature = sigma
+    amplitude = (y) => Math.exp(-(y * y) / (2 * sigma * sigma))
+  } else if (params.sourceType === 'gaussian') {
+    half = 3 * waist; feature = waist
+    amplitude = (y) => Math.exp(-(y * y) / (waist * waist))
+  } else if (params.sourceType === 'extended') {
+    half = Math.max(num(params.sourceHeight, 40) / 20, 0.05); feature = 2 * half
+  }
+  return makePlane([{ lo: -half, hi: half }], feature, amplitude)
+}
+
+function makePlane(support: Segment[], feature: number, amplitude?: (y: number) => number): Plane {
   return {
-    re: a.re * b.re - a.im * b.im,
-    im: a.re * b.im + a.im * b.re,
+    support, feature, amplitude, need: 0,
+    half: Math.max(...support.map((s) => Math.max(Math.abs(s.lo), Math.abs(s.hi)))),
+    y: [], w: [], re: [], im: [],
   }
 }
 
-function cabs2(a: ComplexSample): number {
-  return a.re * a.re + a.im * a.im
+// ─── Échantillonnage ─────────────────────────────────────────────
+
+// Vitesse de variation de phase (à 2π/λ près) vue à l'entrée de l'intégrale.
+const phaseRate = (m: Abcd, h1: number, h2: number): number =>
+  (Math.abs(m.A) * h1 + h2) / Math.max(Math.abs(m.B), 1e-9)
+
+// Même grandeur pour le champ qui arrive sur un plan.
+const arrivalRate = (p: Plane): number => {
+  if (!p.hop) return 0
+  const { from, m } = p.hop
+  return (Math.abs(m.D) * p.half + from.half) / Math.max(Math.abs(m.B), 1e-9)
 }
 
-function cphase(angle: number): ComplexSample {
-  return { re: Math.cos(angle), im: Math.sin(angle) }
+const samplesFor = (p: Plane, rate: number, lambda: number): number =>
+  Math.ceil((2 * p.half * 4 * rate) / lambda)
+
+function buildGrid(p: Plane, lambda: number): void {
+  const rate = p.need + arrivalRate(p)
+  const step = lambda / (4 * Math.max(rate, 1e-9))
+  for (const s of p.support) {
+    const width = s.hi - s.lo
+    const n = Math.min(MAX_SOURCE_SAMPLES, Math.max(p.hop ? 32 : 200, Math.ceil(width / step)))
+    const dy = width / n
+    for (let i = 0; i < n; i++) { p.y.push(s.lo + (i + 0.5) * dy); p.w.push(dy) }
+  }
 }
 
-// ─── Initialisation du champ source ──────────────────────────────
+// ─── Propagation d'un plan vers des positions données ────────────
 
-function initSourceField(
-  params: Record<string, unknown>,
-  wavelength: number,
-  planeX: number
-): FieldProfile1D {
-  const sourceType = String(params.sourceType ?? 'parallel')
-  const beamDiameter = Number(params.beamDiameter ?? 40) / 10   // px → mm approximatif
-  const waist = Number(params.waist ?? 20) / 10
+function fieldAt(p: Plane, y: number): ComplexSample {
+  if (!p.support.some((s) => y >= s.lo && y <= s.hi)) return { re: 0, im: 0 }
+  let lo = 0, hi = p.y.length - 1
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (p.y[mid] <= y) lo = mid; else hi = mid }
+  const t = Math.min(1, Math.max(0, (y - p.y[lo]) / ((p.y[hi] - p.y[lo]) || 1)))
+  return { re: p.re[lo] + t * (p.re[hi] - p.re[lo]), im: p.im[lo] + t * (p.im[hi] - p.im[lo]) }
+}
 
-  const samples: ComplexSample[] = []
+function propagate(p: Plane, m: Abcd, ys: number[], factor: number, lambda: number): ComplexSample[] {
+  const h2 = ys.reduce((a, y) => Math.max(a, Math.abs(y)), 0)
+  const tooFast = samplesFor(p, phaseRate(m, p.half, h2) + arrivalRate(p), lambda) > MAX_SOURCE_SAMPLES
 
-  for (let i = 0; i < N_SAMPLES; i++) {
-    const y = yCoord(i)
+  // Nombre de Fresnel très grand : la diffraction est négligeable et
+  // l'intégrale tend vers l'optique géométrique, E₂(y) = E₁(y/A)/√|A|.
+  if (Math.abs(m.B) < 1e-6 || (tooFast && Math.abs(m.A) > 0.05)) {
+    const g = factor / Math.sqrt(Math.abs(m.A) || 1)
+    return ys.map((y) => {
+      const e = fieldAt(p, y / m.A)
+      const phi = (Math.PI * m.C * y * y) / (lambda * m.A)
+      const c = Math.cos(phi) * g, s = Math.sin(phi) * g
+      return { re: e.re * c - e.im * s, im: e.re * s + e.im * c }
+    })
+  }
 
-    let amplitude = 0
-
-    switch (sourceType) {
-      case 'point': {
-        // Source ponctuelle : δ(y) approchée par une gaussienne très étroite
-        const sigma = 0.2   // mm
-        amplitude = Math.exp(-(y * y) / (2 * sigma * sigma))
-        break
-      }
-      case 'parallel': {
-        // Onde plane : amplitude uniforme dans le diamètre du faisceau
-        amplitude = Math.abs(y) <= beamDiameter / 2 ? 1.0 : 0.0
-        break
-      }
-      case 'gaussian': {
-        // Faisceau gaussien TEM₀₀
-        amplitude = Math.exp(-(y * y) / (waist * waist))
-        break
-      }
-      case 'extended': {
-        // Source étendue : incohérente — approchée par top-hat
-        const h = Number(params.sourceHeight ?? 40) / 10
-        amplitude = Math.abs(y) <= h / 2 ? 1.0 : 0.0
-        break
-      }
-      default:
-        amplitude = Math.abs(y) <= beamDiameter / 2 ? 1.0 : 0.0
+  const k = Math.PI / (lambda * m.B)
+  const g = factor / Math.sqrt(lambda * Math.abs(m.B))
+  return ys.map((y2) => {
+    let re = 0, im = 0
+    for (let i = 0; i < p.y.length; i++) {
+      const y1 = p.y[i]
+      const phi = k * (m.A * y1 * y1 - 2 * y1 * y2 + m.D * y2 * y2)
+      const c = Math.cos(phi) * p.w[i], s = Math.sin(phi) * p.w[i]
+      re += p.re[i] * c - p.im[i] * s
+      im += p.re[i] * s + p.im[i] * c
     }
-
-    samples.push({ re: amplitude, im: 0 })
-  }
-
-  return { samples, yMin: -HALF_H_MM, yMax: HALF_H_MM, wavelength, planeX }
-}
-
-// ─── Propagation libre (Fresnel paraxial discret) ─────────────────
-
-function propagateFree(
-  field: FieldProfile1D,
-  distanceMm: number
-): FieldProfile1D {
-  if (distanceMm <= 0) return field
-
-  const lambda_mm = field.wavelength * 1e-6   // nm → mm
-  const dy = (field.yMax - field.yMin) / N_SAMPLES
-
-  // Intégrale de Huygens-Fresnel discrète :
-  // E_out(y') = ∫ E_in(y) · h(y'-y, d) dy
-  // h(Δy, d) = exp(iπ·Δy²/(λd))
-  //
-  // Complexité O(N²) — acceptable pour N=512.
-  // Pour N>1024, remplacer par FFT (algorithme de Collins).
-
-  const output: ComplexSample[] = new Array(N_SAMPLES)
-  const prefactor = 1 / lambda_mm / distanceMm   // facteur de normalisation
-
-  for (let j = 0; j < N_SAMPLES; j++) {
-    const yOut = yCoord(j)
-    let sumRe = 0
-    let sumIm = 0
-
-    for (let i = 0; i < N_SAMPLES; i++) {
-      const yIn = yCoord(i)
-      const dy2 = (yOut - yIn) ** 2
-      const phase = (Math.PI * dy2) / (lambda_mm * distanceMm)
-      const cosP = Math.cos(phase)
-      const sinP = Math.sin(phase)
-      const { re, im } = field.samples[i]
-
-      // Multiplication par le noyau de Fresnel e^{iπΔy²/λd}
-      sumRe += re * cosP - im * sinP
-      sumIm += re * sinP + im * cosP
-    }
-
-    output[j] = { re: sumRe * dy * prefactor, im: sumIm * dy * prefactor }
-  }
-
-  return {
-    ...field,
-    samples: output,
-    planeX: field.planeX + (distanceMm * 10),   // conversion mm→px approximative
-  }
-}
-
-// ─── Application d'une lentille mince ────────────────────────────
-
-function applyThinLens(
-  field: FieldProfile1D,
-  fMm: number,
-  diamMm: number
-): FieldProfile1D {
-  const lambda_mm = field.wavelength * 1e-6
-
-  const output = field.samples.map((sample, i) => {
-    const y = yCoord(i)
-
-    // Hors du diamètre → amplitude zéro (vignettage correct)
-    if (Math.abs(y) > diamMm / 2) {
-      return { re: 0, im: 0 }
-    }
-
-    // Phase quadratique de la lentille : exp(-iπy²/λf)
-    const phase = -(Math.PI * y * y) / (lambda_mm * fMm)
-    return cmul(sample, cphase(phase))
+    return { re: re * g, im: im * g }
   })
-
-  return { ...field, samples: output }
 }
 
-// ─── Application d'une fente (amplitude mask) ─────────────────────
+// ─── Interfrange mesuré sur le profil ────────────────────────────
+// On mesure l'écart entre franges sombres : contrairement aux maxima,
+// elles ne sont pas déplacées par l'enveloppe de diffraction. La mesure
+// se limite à `limit`, zone où les lobes des deux fentes se recouvrent :
+// au-delà, une seule fente éclaire l'écran et il n'y a plus de franges.
 
-function applySlit(
-  field: FieldProfile1D,
-  dMm: number,   // séparation centre à centre
-  aMm: number    // largeur de chaque fente
-): FieldProfile1D {
-  const output = field.samples.map((sample, i) => {
-    const y = yCoord(i)
-
-    // Masque à deux fentes : transmission = 1 dans les ouvertures, 0 ailleurs
-    const inSlit1 = Math.abs(y - dMm / 2) <= aMm / 2
-    const inSlit2 = Math.abs(y + dMm / 2) <= aMm / 2
-    const transmission = (inSlit1 || inSlit2) ? 1.0 : 0.0
-
-    return { re: sample.re * transmission, im: sample.im * transmission }
-  })
-
-  return { ...field, samples: output }
-}
-
-// ─── Application d'un filtre spectral ────────────────────────────
-
-function applySpectralFilter(
-  field: FieldProfile1D,
-  centerWl: number,   // nm
-  bandwidth: number,   // nm
-  maxT: number
-): FieldProfile1D {
-  const sigma = bandwidth / 2.355
-  const dist = Math.abs(field.wavelength - centerWl)
-  const T = maxT * Math.exp(-(dist * dist) / (2 * sigma * sigma))
-
-  // Le filtre est uniforme spatialement — il module seulement l'amplitude
-  const sqrt_T = Math.sqrt(Math.max(0, T))
-  const output = field.samples.map((s) => ({
-    re: s.re * sqrt_T,
-    im: s.im * sqrt_T,
-  }))
-
-  return { ...field, samples: output }
-}
-
-// ─── Calcul de l'intensité I(y) ───────────────────────────────────
-
-function fieldToIntensity(field: FieldProfile1D): { y: number; I: number }[] {
-  const maxI = field.samples.reduce((m, s) => Math.max(m, cabs2(s)), 1e-30)
-  return field.samples.map((s, i) => ({
-    y: yCoord(i),
-    I: cabs2(s) / maxI,
-  }))
-}
-
-// ─── Coordonnée y de l'échantillon i ─────────────────────────────
-
-function yCoord(i: number): number {
-  return -HALF_H_MM + (i / (N_SAMPLES - 1)) * 2 * HALF_H_MM
-}
-
-// ─── Calcul de l'interfrange à partir du profil I(y) ─────────────
-
-function computeInterfrange(profile: { y: number; I: number }[]): number {
-  // Trouve les maxima du profil d'intensité
-  const maxima: number[] = []
+export function measureInterfrange(full: { y: number; I: number }[], limit = Infinity): number {
+  const profile = full.filter((p) => Math.abs(p.y) <= limit)
+  const max = profile.reduce((m, p) => Math.max(m, p.I), 0)
+  if (max <= 0) return 0
+  const bright: number[] = []
   for (let i = 1; i < profile.length - 1; i++) {
-    if (
-      profile[i].I > profile[i - 1].I &&
-      profile[i].I > profile[i + 1].I &&
-      profile[i].I > 0.3   // seuil pour ignorer les lobes secondaires faibles
-    ) {
-      maxima.push(profile[i].y)
+    if (profile[i].I > 0.1 * max && profile[i].I > profile[i - 1].I && profile[i].I >= profile[i + 1].I) bright.push(i)
+  }
+  const dark: number[] = []
+  for (let b = 1; b < bright.length; b++) {
+    let k = bright[b - 1]
+    for (let i = bright[b - 1]; i <= bright[b]; i++) if (profile[i].I < profile[k].I) k = i
+    if (profile[k].I > 0.5 * Math.min(profile[bright[b - 1]].I, profile[bright[b]].I)) continue
+    const [l, c, r] = [profile[k - 1].I, profile[k].I, profile[k + 1].I]
+    const curve = l - 2 * c + r
+    const shift = curve > 0 ? Math.max(-1, Math.min(1, (l - r) / (2 * curve))) : 0
+    dark.push(profile[k].y + shift * (profile[k + 1].y - profile[k].y))
+  }
+  if (dark.length < 2) return 0
+  return (dark[dark.length - 1] - dark[0]) / (dark.length - 1)
+}
+
+// ─── Polarisation — loi de Malus ─────────────────────────────────
+
+class Polarization {
+  axis: number | null
+  intensity = 1
+  afterFirst: number | null = null
+  lastAngle = 0
+  count = 0
+
+  constructor(source: Record<string, unknown>) {
+    this.axis = source.polarization === 'linear' ? 0 : null
+  }
+
+  // Une lumière non polarisée (ou circulaire) perd la moitié de son
+  // intensité au premier polariseur ; ensuite, I = I₀·cos²(θ).
+  pass(params: Record<string, unknown>): void {
+    const angle = num(params.angle, 0)
+    const T = Math.min(1, Math.max(0, num(params.transmittance, 1)))
+    if (this.axis === null) this.intensity *= 0.5 * T
+    else {
+      const diff = Math.abs(angle - this.axis) % 180
+      this.lastAngle = Math.min(diff, 180 - diff)
+      this.intensity *= Math.cos((this.lastAngle * Math.PI) / 180) ** 2 * T
     }
+    this.axis = angle
+    this.count++
+    if (this.count === 1) this.afterFirst = this.intensity
   }
 
-  if (maxima.length < 2) return 0
-
-  // Interfrange = moyenne des distances entre maxima consécutifs
-  let sum = 0
-  for (let i = 1; i < maxima.length; i++) {
-    sum += Math.abs(maxima[i] - maxima[i - 1])
+  get relative(): number {
+    if (this.count < 2) return this.intensity
+    return this.afterFirst ? this.intensity / this.afterFirst : 0
   }
-  return sum / (maxima.length - 1)
 }
 
-// ─── Construction du pipeline depuis les composants UI ────────────
+// ─── Réseau — d·sin(θ) = m·λ ─────────────────────────────────────
 
-function buildPipeline(
-  components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>
-): { elements: PipelineElement[]; wavelength: number } {
-  const sorted = [...components].sort((a, b) => a.x - b.x)
-
-  const source = sorted.find((c) => c.type === 'source')
-  const wavelength = Number(source?.params?.wavelength ?? 550)
-
-  const elements: PipelineElement[] = sorted
-    .filter((c) => [
-      'source', 'lens', 'slit2', 'grating', 'polarizer',
-      'filter', 'mirror', 'screen', 'blocker',
-    ].includes(c.type))
-    .map((c) => ({
-      type: mapType(c.type),
-      x: c.x,
-      y: c.y,
-      params: c.params,
-      componentId: c.id,
-    }))
-
-  return { elements, wavelength }
+export function gratingMaxima(wavelengthNm: number, params: Record<string, unknown>) {
+  const pitchNm = 1e6 / Math.max(num(params.spacing, 600), 1)
+  const maxOrder = Math.round(num(params.maxOrder, 3))
+  const maxima: { order: number; angle: number }[] = []
+  for (let order = -maxOrder; order <= maxOrder; order++) {
+    const s = (order * wavelengthNm) / pitchNm
+    if (Math.abs(s) <= 1) maxima.push({ order, angle: (Math.asin(s) * 180) / Math.PI })
+  }
+  return maxima
 }
 
-function mapType(uiType: string): PipelineElementType {
-  const map: Record<string, PipelineElementType> = {
-    'source': 'source',
-    'lens': 'thin-lens',
-    'slit2': 'slit',
-    'grating': 'grating',
-    'polarizer': 'polarizer',
-    'filter': 'filter',
-    'mirror': 'mirror',
-    'screen': 'screen',
-    'blocker': 'screen',
-  }
-  return map[uiType] ?? 'screen'
+// ─── Lecture du montage ──────────────────────────────────────────
+
+const TYPES: Record<string, PipelineElementType> = {
+  source: 'source', lens: 'thin-lens', slit2: 'slit', grating: 'grating',
+  polarizer: 'polarizer', filter: 'filter', mirror: 'mirror', screen: 'screen', blocker: 'blocker',
 }
 
-// ─── FieldPropagator principal ────────────────────────────────────
+function readElements(components: InputComponent[]): PipelineElement[] {
+  return [...components]
+    .filter((c) => TYPES[c.type])
+    .sort((a, b) => a.x - b.x)
+    .map((c) => ({ type: TYPES[c.type], x: c.x, y: c.y, params: c.params, componentId: c.id }))
+}
 
-export function propagateField(
-  components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>,
-  options: { scale?: number } = {}
-): CoupledSimResult {
-  const t0 = performance.now()
-  const scale = options.scale ?? 1.0   // mm/px
+function slitGeometry(params: Record<string, unknown>) {
+  return { d: Math.max(num(params.separation, 0.5), 0.001), a: Math.max(num(params.slitWidth, 0.1), 0.001) }
+}
 
-  const result: CoupledSimResult = {
-    rays: [],
-    intersections: [],
-    images: [],
-    fieldProfiles: [],
-    waveResults: {},
-    durationMs: 0,
-    pipelineStages: [],
+// Fenêtre d'observation : le lobe central de diffraction, avec au moins
+// seize points par interfrange.
+function chooseView(d: number, a: number, m: Abcd, lambda: number): ScreenView {
+  const B = Math.abs(m.B)
+  const fringe = (lambda * B) / d
+  const half = Math.min(15, (1.2 * lambda * B) / a + Math.abs(m.A) * (d + a))
+  const n = Math.ceil((2 * half) / (fringe / 16))
+  if (n > MAX_SCREEN_SAMPLES) return { half: (MAX_SCREEN_SAMPLES * fringe) / 32, n: MAX_SCREEN_SAMPLES }
+  return { half, n: Math.max(n, DEFAULT_SAMPLES) }
+}
+
+// ─── Trajet d'une source ─────────────────────────────────────────
+
+interface ScreenHit {
+  el: PipelineElement; from: Plane; m: Abcd; factor: number; lambda: number
+  slit: { d: number; a: number; x: number } | null; hasGrating: boolean
+}
+
+function tracePath(source: PipelineElement, elements: PipelineElement[], scale: number, lambda: number, result: CoupledSimResult) {
+  let plane = sourcePlane(source.params)
+  const planes = [plane]
+  const hits: ScreenHit[] = []
+  const pol = new Polarization(source.params)
+  let m = IDENTITY, prevX = source.x, factor = 1, hasGrating = false
+  let slit: ScreenHit['slit'] = null
+  const note = (type: PipelineElementType, x: number, physicsNote: string) =>
+    result.pipelineStages.push({ elementType: type, x, physicsNote })
+
+  const cut = (next: Plane) => {
+    next.hop = { from: plane, m, factor }
+    planes.push(next); plane = next; m = IDENTITY; factor = 1
   }
-
-  const { elements, wavelength } = buildPipeline(components)
-  if (elements.length === 0) {
-    result.durationMs = performance.now() - t0
-    return result
-  }
-
-  const sourceEl = elements.find((e) => e.type === 'source')
-  if (!sourceEl) {
-    result.durationMs = performance.now() - t0
-    return result
-  }
-
-  // Initialiser le champ à la source
-  let field = initSourceField(sourceEl.params, wavelength, sourceEl.x)
-
-  result.pipelineStages.push({
-    elementType: 'source',
-    x: sourceEl.x,
-    outputField: { ...field, samples: field.samples.slice(0, 16) },   // aperçu limité
-    physicsNote: `Source ${sourceEl.params.sourceType ?? 'parallel'} à λ=${wavelength}nm`,
-  })
-
-  // Parcourir chaque élément du pipeline dans l'ordre des x
-  let prevX = sourceEl.x
 
   for (const el of elements) {
-    if (el.type === 'source') continue
-
-    // ── 1. Propagation libre depuis l'élément précédent ──────────
-    const distPx = el.x - prevX
-    const distMm = distPx * scale
-
-    if (distMm > 0.1) {
-      const beforeProp = field
-      field = propagateFree(field, distMm)
-      result.pipelineStages.push({
-        elementType: 'propagation',
-        x: el.x,
-        inputField: { ...beforeProp, samples: beforeProp.samples.slice(0, 16) },
-        outputField: { ...field, samples: field.samples.slice(0, 16) },
-        physicsNote: `Propagation libre ${distMm.toFixed(1)} mm (Fresnel paraxial)`,
-      })
-    }
-
-    // ── 2. Appliquer l'élément optique ───────────────────────────
-    const inputField = field
+    const L = (el.x - prevX) * scale
+    if (L > 0) { m = free(m, L); note('propagation', el.x, `Propagation libre ${L.toFixed(1)} mm (Fresnel paraxial)`) }
+    prevX = el.x
 
     switch (el.type) {
       case 'thin-lens': {
-        const f = Number(el.params.focalLength ?? 50) * scale   // px → mm
-        const diam = Number(el.params.diameter ?? 40) * scale
-        field = applyThinLens(field, f, diam)
-        result.pipelineStages.push({
-          elementType: 'thin-lens',
-          x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
-          outputField: { ...field, samples: field.samples.slice(0, 16) },
-          physicsNote: `Lentille mince f=${f.toFixed(1)}mm, D=${diam.toFixed(1)}mm — phase quadratique exp(-iπy²/λf)`,
-        })
+        const f = num(el.params.focalLength, 50) * scale
+        const diam = num(el.params.diameter, 40) * scale
+        const extent = Math.abs(m.A) * plane.half + Math.abs(m.B) * ((1.5 * lambda) / plane.feature)
+        if (extent > diam / 2) cut(makePlane([{ lo: -diam / 2, hi: diam / 2 }], diam))
+        if (Math.abs(f) > 1e-6) m = lens(m, f)
+        note('thin-lens', el.x, `Lentille mince f=${f.toFixed(1)}mm, D=${diam.toFixed(1)}mm`)
         break
       }
-
       case 'slit': {
-        // FIX v1 : en v1 la séparation et la largeur de fente n'avaient
-        // AUCUN effet sur le tracé de rayons géométrique.
-        // Ici, elles masquent réellement le champ — l'interférence
-        // est le résultat de la vraie diffraction Fresnel.
-        const d = Number(el.params.separation ?? 0.5)   // mm (déjà en mm dans les params)
-        const a = Number(el.params.slitWidth ?? 0.1)
-        field = applySlit(field, d, a)
-        result.pipelineStages.push({
-          elementType: 'slit',
-          x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
-          outputField: { ...field, samples: field.samples.slice(0, 16) },
-          physicsNote: `Fentes de Young : d=${d}mm, a=${a}mm — masque amplitude`,
-        })
+        const { d, a } = slitGeometry(el.params)
+        cut(makePlane(
+          a >= d ? [{ lo: -(d + a) / 2, hi: (d + a) / 2 }]
+            : [{ lo: -(d + a) / 2, hi: -(d - a) / 2 }, { lo: (d - a) / 2, hi: (d + a) / 2 }], a))
+        slit = { d, a, x: el.x }
+        note('slit', el.x, `Fentes de Young : d=${d}mm, a=${a}mm`)
         break
       }
-
       case 'filter': {
-        const centerWl = Number(el.params.centerWL ?? 550)
-        const bandwidth = Number(el.params.bandwidth ?? 50)
-        const maxT = Number(el.params.transmittance ?? 1.0)
-        field = applySpectralFilter(field, centerWl, bandwidth, maxT)
-        result.pipelineStages.push({
-          elementType: 'filter',
-          x: el.x,
-          physicsNote: `Filtre λ₀=${centerWl}nm, Δλ=${bandwidth}nm — transmission gaussienne`,
-        })
+        const sigma = Math.max(num(el.params.bandwidth, 50), 0.1) / 2.355
+        const gap = num(source.params.wavelength, 550) - num(el.params.centerWL, 550)
+        factor *= Math.sqrt(Math.max(0, num(el.params.transmittance, 1) * Math.exp(-(gap * gap) / (2 * sigma * sigma))))
+        note('filter', el.x, 'Filtre spectral — transmission gaussienne')
         break
       }
-
-      case 'screen': {
-        // Capture le profil d'intensité à cet écran
-        const profile = fieldToIntensity(field)
-        const interfrange = computeInterfrange(profile)
-
-        result.fieldProfiles.push({ ...field })
-
-        // Met à jour waveResults pour le FormulaPanel et les graphes
-        result.waveResults.youngProfile = profile
-        if (interfrange > 0) {
-          result.waveResults.interfrange = interfrange
-        }
-        result.waveResults.screenX = el.x
-        result.waveResults.screenY = 0
-        result.waveResults.screenH = Number(el.params.height ?? 80)
-
-        result.pipelineStages.push({
-          elementType: 'screen',
-          x: el.x,
-          inputField: { ...inputField, samples: inputField.samples.slice(0, 16) },
-          physicsNote: `Écran — profil I(y) enregistré, interfrange=${interfrange.toFixed(4)}mm`,
-        })
-
-        // Génère des rayons représentatifs pour l'affichage canvas
-        const sourceComp = components.find((c) => c.type === 'source')
-        if (sourceComp) {
-          const numRays = 7
-          for (let r = 0; r < numRays; r++) {
-            const t = r / (numRays - 1)
-            const offY = (t - 0.5) * 60
-            result.rays.push({
-              segments: [{ x: sourceComp.x + 22, y: sourceComp.y + offY }, { x: el.x, y: el.y + offY * 0.8 }],
-              wl: wavelength,
-              intensity: 0.6,
-            })
-          }
-        }
+      case 'polarizer':
+        pol.pass(el.params)
+        note('polarizer', el.x, `Polariseur à ${num(el.params.angle, 0)}° — loi de Malus`)
         break
-      }
-
+      case 'blocker':
+        if (Math.abs(el.y - source.y) < num(el.params.height, 60) / 2) factor = 0
+        note('blocker', el.x, 'Obstacle opaque')
+        break
+      case 'grating':
+        hasGrating = true
+        result.waveResults.gratingMaxima ??= gratingMaxima(num(source.params.wavelength, 550), el.params)
+        note('grating', el.x, 'Réseau — directions données par d·sin(θ) = m·λ')
+        break
+      case 'screen':
+        hits.push({ el, from: plane, m, factor: factor * Math.sqrt(pol.intensity), lambda, slit, hasGrating })
+        note('screen', el.x, 'Écran — profil I(y) enregistré')
+        break
       default:
-        // Éléments non modélisés → propagation transparente (pass-through)
-        result.pipelineStages.push({
-          elementType: el.type as PipelineElementType,
-          x: el.x,
-          physicsNote: `${el.type} — non modélisé, champ inchangé`,
-        })
+        note(el.type, el.x, `${el.type} — ignoré par le calcul ondulatoire`)
     }
+  }
 
-    prevX = el.x
+  if (pol.count > 0 && result.waveResults.malusFinal === undefined) {
+    result.waveResults.malusFinal = pol.relative
+    result.waveResults.malusAngle = pol.lastAngle
+    result.waveResults.transmission = pol.intensity
+  }
+  return { planes, hits }
+}
+
+function solve(planes: Plane[], hits: ScreenHit[], views: Map<string, ScreenView>, lambda: number): void {
+  for (const p of planes) if (p.hop) p.hop.from.need = Math.max(p.hop.from.need, phaseRate(p.hop.m, p.hop.from.half, p.half))
+  for (const h of hits) h.from.need = Math.max(h.from.need, phaseRate(h.m, h.from.half, views.get(h.el.componentId)!.half))
+  for (const p of planes) {
+    buildGrid(p, lambda)
+    if (p.hop) {
+      const out = propagate(p.hop.from, p.hop.m, p.y, p.hop.factor, lambda)
+      p.re = out.map((e) => e.re); p.im = out.map((e) => e.im)
+    } else {
+      p.re = p.y.map((y) => p.amplitude!(y)); p.im = p.y.map(() => 0)
+    }
+  }
+}
+
+// ─── Rayons affichés ─────────────────────────────────────────────
+// Avant les fentes : faisceau parallèle. Après : un rayon par frange
+// brillante, à l'échelle agrandie de la bande dessinée sur l'écran.
+
+function drawRays(result: CoupledSimResult, source: PipelineElement, hit: ScreenHit, profile: { y: number; I: number }[], half: number) {
+  const wl = num(source.params.wavelength, 550)
+  const beam = Math.min(60, num(source.params.beamDiameter, 40))
+  const stop = hit.slit?.x ?? hit.el.x
+  for (let r = 0; r < 7; r++) {
+    const y = source.y + (r / 6 - 0.5) * beam
+    result.rays.push({ segments: [{ x: source.x + 22, y }, { x: stop, y }], wl, intensity: 0.6 })
+  }
+  if (!hit.slit) return
+  const height = num(hit.el.params.height, 80)
+  for (let i = 1; i < profile.length - 1; i++) {
+    const p = profile[i]
+    if (p.I < 0.2 || p.I <= profile[i - 1].I || p.I < profile[i + 1].I) continue
+    result.rays.push({
+      segments: [{ x: stop, y: source.y }, { x: hit.el.x, y: hit.el.y + (p.y / half) * (height / 2) }],
+      wl, intensity: 0.6 * p.I, secondary: true,
+    })
+  }
+}
+
+// ─── Entrée principale ───────────────────────────────────────────
+
+export function propagateField(components: InputComponent[], options: { scale?: number } = {}): CoupledSimResult {
+  const t0 = performance.now()
+  const scale = options.scale ?? 1   // mm/px
+  const result: CoupledSimResult = {
+    rays: [], intersections: [], images: [], fieldProfiles: [], waveResults: {}, durationMs: 0, pipelineStages: [],
+  }
+  const elements = readElements(components)
+  const paths = elements.filter((e) => e.type === 'source').map((source) => {
+    const lambda = num(source.params.wavelength, 550) * 1e-6
+    result.pipelineStages.push({ elementType: 'source', x: source.x, physicsNote: `Source à λ=${num(source.params.wavelength, 550)}nm` })
+    const downstream = elements.filter((e) => e.type !== 'source' && e.x > source.x)
+    return { source, lambda, ...tracePath(source, downstream, scale, lambda, result) }
+  })
+
+  // Une même fenêtre par écran pour toutes les sources : leurs
+  // intensités s'ajoutent point par point.
+  const views = new Map<string, ScreenView>()
+  for (const { hits, lambda } of paths) for (const h of hits) {
+    const v = h.slit ? chooseView(h.slit.d, h.slit.a, h.m, lambda) : { half: DEFAULT_HALF_MM, n: DEFAULT_SAMPLES }
+    const old = views.get(h.el.componentId)
+    views.set(h.el.componentId, old ? { half: Math.max(old.half, v.half), n: Math.max(old.n, v.n) } : v)
+  }
+
+  // Deux sources distinctes n'ont pas de relation de phase : on somme
+  // les intensités, jamais les amplitudes.
+  const totals = new Map<string, { hit: ScreenHit; view: ScreenView; ys: number[]; sum: number[]; peak: number }>()
+  for (const { source, lambda, planes, hits } of paths) {
+    solve(planes, hits, views, lambda)
+    for (const hit of hits) {
+      const view = views.get(hit.el.componentId)!
+      const ys = Array.from({ length: view.n }, (_, i) => -view.half + (2 * view.half * i) / (view.n - 1))
+      const samples = propagate(hit.from, hit.m, ys, hit.factor, lambda)
+      const I = samples.map((s) => s.re * s.re + s.im * s.im)
+      const stride = Math.ceil(view.n / MAX_DISPLAY_SAMPLES)
+      const profile: FieldProfile1D = {
+        samples: stride > 1 ? samples.filter((_, i) => i % stride === 0) : samples,
+        yMin: -view.half, yMax: view.half, wavelength: num(source.params.wavelength, 550),
+        planeX: hit.el.x, planeY: hit.el.y,
+      }
+      result.fieldProfiles.push(profile)
+
+      const total = totals.get(hit.el.componentId) ?? { hit, view, ys, sum: ys.map(() => 0), peak: 0 }
+      I.forEach((v, i) => { total.sum[i] += v })
+      totals.set(hit.el.componentId, total)
+
+      const max = I.reduce((a, b) => Math.max(a, b), 1e-30)
+      drawRays(result, source, hit, ys.map((y, i) => ({ y, I: I[i] / max })), view.half)
+    }
+  }
+
+  // Le dernier écran alimente les résultats affichés.
+  for (const { hit, view, ys, sum } of totals.values()) {
+    const max = sum.reduce((a, b) => Math.max(a, b), 0)
+    const level = result.waveResults.transmission ?? 1
+    const profile = ys.map((y, i) => ({ y, I: max > 0 ? (sum[i] / max) * level : 0 }))
+    delete result.waveResults.youngProfile
+    delete result.waveResults.interfrange
+    // Le réseau n'est pas inclus dans le champ : afficher ce profil
+    // serait trompeur, seules les directions des ordres sont données.
+    if (!hit.hasGrating) {
+      const overlap = hit.slit
+        ? Math.max(hit.lambda * Math.abs(hit.m.B) / hit.slit.a - Math.abs(hit.m.A) * hit.slit.d / 2, 0)
+        : 0
+      result.waveResults.youngProfile = profile
+      const i = hit.slit ? measureInterfrange(profile, overlap) : 0
+      if (i > 0) result.waveResults.interfrange = i
+    }
+    result.waveResults.screenX = hit.el.x
+    result.waveResults.screenY = hit.el.y
+    result.waveResults.screenH = num(hit.el.params.height, 80)
+    result.waveResults.viewHalf = view.half
   }
 
   result.durationMs = performance.now() - t0

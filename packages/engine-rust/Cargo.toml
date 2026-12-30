@@ -29,6 +29,14 @@ serde_json = "1.0"
 # Activé via feature "console_error_panic_hook" dans lib.rs
 console_error_panic_hook = { version = "0.1", optional = true }
 
+# std::time::Instant panique inconditionnellement sur wasm32-unknown-unknown
+# ("time not implemented on this platform") — TOUT calcul WASM appelant
+# Instant::now() (raytracer.rs, em/fdtd.rs) plantait donc dès sa première
+# ligne dans un vrai navigateur, invisible en `cargo test` qui compile en
+# natif (où Instant fonctionne). web-time a la même API, déléguée à
+# Date.now() sur wasm32 et à std::time ailleurs.
+web-time = "1.1"
+
 # ─── Feature flags ────────────────────────────────────────────────
 
 [features]

@@ -158,7 +158,9 @@ function computeBell() {
   for (const a1 of angles) {
     for (const a2 of angles) {
       const theta  = (a2 - a1) * Math.PI / 180
-      const C      = -Math.cos(theta)
+      // Facteur 2 obligatoire : un polariseur linéaire a une période
+      // de π, pas 2π (cf. packages/engine-rust/src/quantum/bell.rs).
+      const C      = -Math.cos(2 * theta)
       results.push({ a1, a2, correlation:C.toFixed(3) })
     }
   }

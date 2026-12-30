@@ -146,14 +146,9 @@ const DemoCanvas: React.FC = () => {
 }
 
 // ─── WelcomeScreen ────────────────────────────────────────────────
-// FIX : l'étape "Quel est ton niveau ?" demandait à l'utilisateur de
-// s'auto-étiqueter (Débutant/Licence/Recherche, avec libellés scolaires)
-// avant même d'avoir vu l'outil. Retirée — tout est visible par défaut
-// (niveau 'research', le plus permissif), c'est le choix de domaine
-// ci-dessous et la visite guidée qui orientent, pas une case à cocher
-// sur soi-même. Le filtrage par niveau reste disponible en interne
-// (Sidebar, LevelSelector) pour qui veut le réduire, mais n'est plus
-// un préalable obligatoire.
+// Pas de question sur le niveau à l'accueil. On démarre avec l'optique
+// du lycée ; le sélecteur de niveau de la liste des composants donne
+// accès au nucléaire, au quantique et à l'électromagnétisme.
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
   return (
     <div style={styles.overlay}>
@@ -188,7 +183,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
           {[
             { icon: '◎', label: 'Optique géométrique', desc: 'Lentilles, miroirs, prismes' },
             { icon: '≈', label: 'Optique ondulatoire', desc: 'Interférences, diffraction' },
-            { icon: 'ψ', label: 'Physique quantique', desc: 'Photons, Bell, Schrödinger' },
+            { icon: '✓', label: 'TP guidés', desc: 'Mesures, graphe, compte rendu' },
           ].map((f) => (
             <div key={f.icon} style={styles.feature}>
               <div style={styles.featureIcon}>{f.icon}</div>
@@ -198,7 +193,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
           ))}
         </div>
 
-        <button style={styles.btnPrimary} onClick={() => onStart('research' as UserLevel)}>
+        <button style={styles.btnPrimary} onClick={() => onStart('beginner' as UserLevel)}>
           Commencer
         </button>
 

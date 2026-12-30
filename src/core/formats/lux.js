@@ -1,8 +1,16 @@
-import { registry } from '../plugin-api'
+// FIX : dépendait du registry PluginRegistry.js — jamais peuplé dans
+// l'app réelle (le pont plugin→UI passe par useRegistry.ts, pas par
+// ce registry-là, cf. commit "réparer le pont plugin→UI"). Les
+// métadonnées plugins/versions ne sont donc plus dérivées d'un
+// registre vivant mais directement des composants sauvegardés.
 
 const LUX_VERSION = '1.0'
 
 // ─── Hash SHA-256 ─────────────────────────────────────────────────
+
+// crypto.subtle n'existe pas en http sur le Wi-Fi d'une classe : le fichier
+// est alors enregistré sans empreinte, et relu sans la vérifier.
+const canHash = () => Boolean(globalThis.crypto?.subtle)
 
 async function sha256(str) {
   const buf    = new TextEncoder().encode(str)
@@ -31,17 +39,12 @@ export async function serializeLux(state, meta = {}) {
       description: meta.description || '',
     },
     requires: {
-      plugins: [
-        ...new Set(state.components.map(c => c.pluginId))
-      ].map(id => {
-        const p = registry.get(id)
-        return { id, version: p?.version || '1.0.0' }
-      }),
+      plugins: [...new Set(state.components.map(c => c.pluginId).filter(Boolean))]
+        .map(id => ({ id, version: '1.0.0' })),
     },
     settings: {
-      activePlugins: registry.getAll().map(p => p.id),
-      fidelity:      state.fidelity || 'standard',
-      simParams:     {},
+      fidelity:  state.fidelity || 'standard',
+      simParams: {},
     },
     canvas: {
       zoom: state.zoom || 1.0,
@@ -62,7 +65,7 @@ export async function serializeLux(state, meta = {}) {
 
   // Calculer le hash sur le contenu sans le champ hash lui-même
   const forHash = JSON.stringify({ ...doc, meta: { ...doc.meta, hash:'' } })
-  doc.meta.hash = 'sha256:' + await sha256(forHash)
+  if (canHash()) doc.meta.hash = 'sha256:' + await sha256(forHash)
 
   return doc
 }
@@ -149,7 +152,7 @@ export async function loadLux(file) {
         const migrated = migrate(doc)
 
         // Vérification du hash (warning seulement)
-        if (migrated.meta?.hash) {
+        if (migrated.meta?.hash && canHash()) {
           const forHash  = JSON.stringify({
             ...migrated,
             meta: { ...migrated.meta, hash:'' }
@@ -161,11 +164,10 @@ export async function loadLux(file) {
           }
         }
 
-        // Identifier les plugins manquants
-        const missing = (migrated.requires?.plugins || [])
-          .filter(p => !registry.isLoaded(p.id))
-
-        resolve({ doc: migrated, missingPlugins: missing })
+        // Les 6 plugins officiels sont toujours chargés par useRegistry.ts
+        // (avec BUILTIN_COMPONENTS en filet de secours) — pas de notion
+        // de plugin manquant à vérifier ici pour l'instant.
+        resolve({ doc: migrated, missingPlugins: [] })
 
       } catch (err) {
         reject(new Error('Erreur lecture fichier .lux : ' + err.message))

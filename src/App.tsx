@@ -1,9 +1,10 @@
-import React, { Suspense, useEffect, useState } from 'react'
+import React, { Suspense, useEffect, useRef, useState } from 'react'
 
 // ── Stores ───────────────────────────────────────────────────────
 import { useSimStore } from './store/useSimStore'
 import { useAppStore } from './store/useAppStore'
-import { useExperienceStore } from './experience/useExperienceStore'
+import { resumeExperience, useExperienceStore } from './experience/useExperienceStore'
+import { TP_OPTIQUE } from './experience/tp'
 import { useMeasureStore } from './canvas/useMeasureStore'
 
 // ── Engine ───────────────────────────────────────────────────────
@@ -15,7 +16,9 @@ import { WelcomeScreen } from './onboarding/WelcomeScreen'
 import { GuidedTour } from './onboarding/GuidedTour'
 
 // ── UI principale ─────────────────────────────────────────────────
-import { TopBar } from './canvas/TopBar'
+import { TopBar, TemplateGalleryButton } from './canvas/TopBar'
+import { ClassButton } from './classroom/ClassPanel'
+import { useClassReporting } from './classroom/useClassStore'
 import { StatusBar } from './canvas/StatusBar'
 import { PixiCanvas } from './canvas/PixiCanvas'
 import { PropsPanel } from './canvas/PropsPanel'
@@ -27,7 +30,7 @@ const ResultsPanel = React.lazy(() => import('./panels/ResultsPanel').then(m => 
 
 // ── Registry ──────────────────────────────────────────────────────
 import { useRegistry } from './core/plugin-api/useRegistry'
-import type { UserLevel } from './types'
+import type { ComponentDef, ExperienceDef, UserLevel } from './types'
 
 // ── Persistance session (autosave localStorage) ────────────────────
 // @ts-expect-error — module JS historique, pas encore typé
@@ -35,6 +38,21 @@ import { saveSession, loadSession } from './core/persistence.js'
 
 // ─── Types onglets mobile ─────────────────────────────────────────
 type MobileTab = 'components' | 'canvas' | 'results'
+
+const MOBILE_TABS: [MobileTab, string, string][] = [
+  ['components', 'TP et composants', 'M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z'],
+  ['canvas', 'Banc', 'M2 2h16v16H2zM5 10h10M10 6v8'],
+  ['results', 'Résultats', 'M3 15l4-6 4 3 4-7h2M3 17h14'],
+]
+
+// Cadre tout le montage dans la largeur disponible.
+function fitView(components: { x: number; y: number }[], width: number, height: number) {
+  if (components.length === 0) return null
+  const xs = components.map(c => c.x), ys = components.map(c => c.y)
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]
+  const zoom = Math.min(1, (width - 60) / Math.max(x1 - x0, 1), (height - 40) / Math.max(y1 - y0, 1))
+  return { zoom, pan: { x: width / 2 - ((x0 + x1) / 2) * zoom, y: height / 2 - ((y0 + y1) / 2) * zoom } }
+}
 
 // ─── Loader Suspense ──────────────────────────────────────────────
 const Loader: React.FC<{ label?: string }> = ({ label = 'Chargement…' }) => (
@@ -74,6 +92,45 @@ export const App: React.FC = () => {
 
   // ── Engine ───────────────────────────────────────────────────
   useSimulation()
+  useClassReporting()
+
+  // ── Cadrage : au démarrage d'un TP, et sur téléphone dès que le
+  // nombre de composants ou la place disponible change.
+  const contentRef = useRef<HTMLDivElement>(null)
+  const layoutKey = isMobile ? `${components.length}|${mobileTab}|${activeExperience?.id}` : activeExperience?.id
+  useEffect(() => {
+    if (!layoutKey) return
+    const timer = setTimeout(() => {
+      const box = contentRef.current?.getBoundingClientRect()
+      // Sur grand écran, le panneau du TP couvre la droite du banc.
+      const view = box && fitView(useSimStore.getState().components, box.width - (isMobile ? 0 : 360), box.height)
+      if (view) { setZoom(view.zoom); setPan(view.pan) }
+    }, 60)
+    return () => clearTimeout(timer)
+  }, [layoutKey, isMobile, setZoom, setPan])
+
+  const progress = useExperienceStore(s => s.progress)
+  const wantedView = activeExperience?.steps[progress?.currentStepIndex ?? 0]?.view
+  const [shownView, setShownView] = useState(wantedView)
+  if (wantedView !== shownView) {
+    setShownView(wantedView)
+    if (wantedView) setMobileTab(wantedView)
+  }
+
+  const launchExperience = (def: ExperienceDef) => {
+    startExperience(def)
+    setMobileTab(def.steps[0]?.view ?? 'canvas')
+  }
+
+  // Un appui dans la liste pose le composant à droite du dernier.
+  const pickComponent = (def: ComponentDef) => {
+    const list = useSimStore.getState().components
+    const last = list.reduce((a, c) => (c.x > a.x ? c : a), { x: -40, y: 220 })
+    const id = useSimStore.getState().addComponent({ type: def.type, x: last.x + 120, y: last.y, params: { ...def.defaultParams } })
+    useSimStore.getState().setSelected(id)
+    setMobileTab('canvas')
+  }
+  const selectedId = useSimStore(s => s.selectedId)
 
   // ── Thème — data-theme sur <html> pilote les variables CSS ────
   useEffect(() => {
@@ -90,6 +147,8 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (useSimStore.getState().components.length > 0) return
     const session = loadSession()
+    // Le TP d'abord : le montage de la session, réglages de l'élève compris, le remplace.
+    resumeExperience(TP_OPTIQUE)
     if (!session?.components?.length) return
     loadComponents(session.components)
     if (session.zoom) setZoom(session.zoom)
@@ -139,7 +198,7 @@ export const App: React.FC = () => {
   // ── Contexte validation TP ────────────────────────────────────
   const buildValidationContext = () => ({
     components: components.map(c => ({
-      id: c.id, type: c.type,
+      id: c.id, type: c.type, x: c.x, y: c.y,
       params: c.params as Record<string, unknown>,
     })),
     isRunning,
@@ -176,44 +235,49 @@ export const App: React.FC = () => {
       <div style={styles.rootMobile}>
         <div style={styles.topMobile}>
           <span style={styles.logoMobile}>LuxLab</span>
+          <TemplateGalleryButton templates={templates} />
+          <ClassButton style={{ minHeight: '40px', marginLeft: 'auto' }} />
           <button
             data-tour="simulate-btn"
             style={styles.simMobile}
             onClick={() => useSimStore.getState().toggleSim()}
           >
-            {isRunning ? '⏸ Pause' : '▶ Simuler'}
+            {isRunning ? 'Pause' : 'Simuler'}
           </button>
         </div>
 
-        <div style={styles.contentMobile}>
+        <div ref={contentRef} style={styles.contentMobile}>
           <Suspense fallback={<Loader />}>
             {mobileTab === 'components' && (
-              <Sidebar components={componentDefs} experiences={experiences} onStartExperience={startExperience} onDragStart={() => { }} />
+              <Sidebar components={componentDefs} experiences={experiences} onStartExperience={launchExperience} onPick={pickComponent} fullWidth />
             )}
             {mobileTab === 'canvas' && <PixiCanvas />}
             {mobileTab === 'results' && (
-              <ResultsPanel
-                components={components}
-                results={resultsRecord}
-                isRunning={isRunning}
-              />
+              <ResultsPanel components={components} results={resultsRecord} isRunning={isRunning} hideInterfrange={!!activeExperience} fullWidth />
             )}
           </Suspense>
         </div>
 
+        {mobileTab === 'canvas' && selectedId && !activeExperience && (
+          <div style={styles.sheetMobile}>
+            <button style={styles.sheetClose} onClick={() => useSimStore.getState().setSelected(null)}>Fermer les réglages</button>
+            <PropsPanel componentDefs={componentDefs} fullWidth />
+          </div>
+        )}
+        {activeExperience && mobileTab !== 'components' && (
+          <ExperiencePanel buildContext={buildValidationContext} docked />
+        )}
+
         <nav style={styles.tabBar}>
-          {(['components', 'canvas', 'results'] as MobileTab[]).map(tab => (
+          {MOBILE_TABS.map(([tab, label, icon]) => (
             <button
               key={tab}
-              style={{ ...styles.tabBtn, ...(mobileTab === tab ? styles.tabBtnOn : {}) }}
+              aria-current={mobileTab === tab ? 'page' : undefined}
+              style={{ ...styles.tabBtn, ...(mobileTab === tab ? styles.tabBtnOn : {}), color: mobileTab === tab ? 'var(--text-accent)' : 'var(--text-secondary)' }}
               onClick={() => setMobileTab(tab)}
             >
-              <span style={{
-                fontSize: '10px',
-                color: mobileTab === tab ? 'var(--text-accent)' : 'var(--text-secondary)',
-              }}>
-                {tab === 'components' ? 'Composants' : tab === 'canvas' ? 'Canvas' : 'Résultats'}
-              </span>
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d={icon} /></svg>
+              <span style={{ fontSize: '11px' }}>{label}</span>
             </button>
           ))}
         </nav>
@@ -233,12 +297,12 @@ export const App: React.FC = () => {
       <div style={styles.body}>
         {sidebarOpen && (
           <Suspense fallback={<Loader label="Composants…" />}>
-            <Sidebar components={componentDefs} experiences={experiences} onStartExperience={startExperience} onDragStart={() => { }} />
+            <Sidebar components={componentDefs} experiences={experiences} onStartExperience={launchExperience} />
           </Suspense>
         )}
 
         {/* Canvas — useDragDrop est branché DANS PixiCanvas */}
-        <div data-tour="canvas" style={styles.canvasWrap}>
+        <div ref={contentRef} data-tour="canvas" style={styles.canvasWrap}>
           <PixiCanvas />
           {activeExperience && (
             <ExperiencePanel buildContext={buildValidationContext} />
@@ -254,6 +318,7 @@ export const App: React.FC = () => {
                 components={components}
                 results={resultsRecord}
                 isRunning={isRunning}
+                hideInterfrange={!!activeExperience}
               />
             </div>
           </Suspense>
@@ -274,9 +339,11 @@ const styles: Record<string, React.CSSProperties> = {
   canvasWrap: { flex: 1, position: 'relative', overflow: 'hidden', minWidth: 0 },
   resultsWrap: { flexShrink: 0 },
   rootMobile: { display: 'flex', flexDirection: 'column', height: '100dvh', background: 'var(--lb-bg)', overflow: 'hidden' },
-  topMobile: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 14px', background: 'var(--surface-1)', borderBottom: '0.5px solid var(--border)', flexShrink: 0 },
+  sheetMobile: { flexShrink: 0, maxHeight: '45dvh', overflowY: 'auto', borderTop: '1px solid var(--border-strong)', background: 'var(--surface-1)' },
+  sheetClose: { width: '100%', minHeight: '44px', background: 'var(--surface-2)', border: 'none', color: 'var(--text-accent)', fontSize: '14px', cursor: 'pointer' },
+  topMobile: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 14px', background: 'var(--surface-1)', borderBottom: '0.5px solid var(--border)', flexShrink: 0 },
   logoMobile: { fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-.02em' },
-  simMobile: { padding: '7px 16px', background: 'var(--bg-accent)', border: 'none', borderRadius: '8px', color: 'var(--text-accent)', fontSize: '13px', fontWeight: 500, cursor: 'pointer' },
+  simMobile: { minHeight: '40px', padding: '0 16px', background: 'var(--bg-accent)', border: 'none', borderRadius: '8px', color: 'var(--text-accent)', fontSize: '13px', fontWeight: 500, cursor: 'pointer' },
   contentMobile: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 },
   tabBar: { display: 'flex', borderTop: '0.5px solid var(--border)', background: 'var(--surface-1)', flexShrink: 0, paddingBottom: 'env(safe-area-inset-bottom)' },
   tabBtn: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '3px', padding: '10px 0', background: 'none', border: 'none', cursor: 'pointer', minHeight: '56px' },

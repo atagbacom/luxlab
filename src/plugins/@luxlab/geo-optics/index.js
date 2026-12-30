@@ -323,50 +323,7 @@ plugin.addTemplate({
   ],
 })
 
-plugin.addExperience({
-  id:'exp-conjugate', title:"Relation conjuguée d'une lentille",
-  description:"Vérifier la relation 1/OA' − 1/OA = 1/f' expérimentalement.",
-  estimatedDuration:'60min',
-  objectives:[
-    "Vérifier la relation de conjugaison",
-    "Mesurer la distance focale d'une lentille",
-    "Tracer le graphe 1/OA' = f(1/OA)",
-  ],
-  theory:"La relation de conjugaison d'une lentille mince est : 1/OA' − 1/OA = 1/f'.\nO est le centre optique, A l'objet, A' l'image.",
-  initialState:{ components:[], settings:{} },
-  steps:[
-    {
-      id:1, title:'Placer une source lumineuse',
-      instruction:'Place une source lumineuse sur le canvas.',
-      hint:"Glisse 'Source lumineuse' depuis la sidebar",
-      validate:{ type:'component-exists', componentType:'source' },
-      onSuccess:'Source placée.', onError:'Ajoute une source lumineuse depuis la sidebar.',
-    },
-    {
-      id:2, title:'Ajouter une lentille convergente',
-      instruction:'Ajoute une lentille avec f > 0 (convergente).',
-      hint:"Glisse 'Lentille mince' — vérifie que f > 0 dans le panneau propriétés",
-      validate:{ type:'param-range', componentType:'lens', param:'focalLength', min:1, max:500 },
-      onSuccess:'Lentille convergente placée.', onError:'La lentille doit avoir f > 0.',
-    },
-    {
-      id:3, title:'Placer un écran et simuler',
-      instruction:"Place un écran à droite de la lentille et lance la simulation.",
-      hint:"Clique sur ▶ Simuler après avoir placé l'écran",
-      validate:{ type:'all', conditions:[
-        { type:'component-exists', componentType:'screen' },
-        { type:'simulation-running' },
-      ]},
-      onSuccess:"Montage complet. Observe les images conjuguées dans le panneau résultats.",
-      onError:"Il manque l'écran ou la simulation n'est pas lancée.",
-    },
-  ],
-  finalAssessment:{
-    question:"Pour f = 50 mm et OA = −200 mm, calcule OA' en mm.",
-    type:'numeric', answer:66.7, tolerance:2.0, unit:'mm',
-    hint:"Utilise 1/OA' = 1/f' + 1/OA",
-  },
-})
+// Le TP guidé de la lentille est dans src/experience/tp/.
 
 plugin.addExperience({
   id:               'exp-fibre-optique',
@@ -388,7 +345,7 @@ plugin.addExperience({
       id:1, title:'Source fibre',
       instruction:'Glisse une source de type "fiber_output" sur le canvas.',
       hint:"Glisse 'Source lumineuse' → sourceType = 'fiber_output'",
-      validate:{ type:'component-exists', componentType:'source' },
+      validate:{ type:'param-equals', componentType:'source', param:'sourceType', value:'fiber_output' },
       onSuccess:'Source fibre placée.',
       onError:'Ajoute une source lumineuse avec type fiber_output.',
     },
@@ -454,7 +411,10 @@ plugin.addSettings([
 plugin.onLoad(() => console.log('[geo-optics] Plugin chargé'))
 
 // ─── Moteur JS pur ────────────────────────────────────────────────
-function runGeoJS(components, options = {}) {
+// Exporté pour servir de fallback JS réel dans EngineOrchestrator
+// quand le WASM n'est pas prêt (le fallback précédent ne montrait
+// que des rayons de démo statiques, pas un vrai tracé).
+export function runGeoJS(components, options = {}) {
   const result        = { rays:[], intersections:[], images:[], durationMs:0 }
   const secondaryRays = []
   const t0            = performance.now()
@@ -515,11 +475,15 @@ function runGeoJS(components, options = {}) {
             const T    = 1 - R
 
             if (Math.abs(fc) > 1e-10) angle -= (y - obs.y) / fc
+            // FIX : le rayon secondaire utilisait rayI déjà multiplié par
+            // T (rayI*=T juste au-dessus), donnant un secondaire à T×R au
+            // lieu de R — capturer l'intensité incidente AVANT atténuation.
+            const incidentI = rayI
             rayI *= T
             result.intersections.push({ x, y, type:'refraction' })
 
-            if (R > 0.01 && rayI > 0.05) {
-              secondaryRays.push({ ox:x, oy:y, angle:-angle, wl:rayWL, intensity:rayI*R })
+            if (R > 0.01 && incidentI * R > 0.05) {
+              secondaryRays.push({ ox:x, oy:y, angle:-angle, wl:rayWL, intensity:incidentI*R })
             }
           }
           // Hors du diamètre → passe sans interaction
@@ -555,22 +519,34 @@ function runGeoJS(components, options = {}) {
         case 'prism': {
           const mat  = obs.params?.material   || 'BK7'
           const apex = (obs.params?.apexAngle || 60)*Math.PI/180
-          const n    = refractiveIndex(mat, rayWL)
-          const nRef = refractiveIndex(mat, 550)
-          angle += (n-nRef)*apex*3
+          // FIX : formule ad hoc (n-nRef)*apex*3 — un increment chromatique
+          // seul (pas la déviation totale) avec un facteur ×3 sans base
+          // physique, incohérente avec le moteur WASM qui utilise la
+          // formule standard de déviation d'un prisme mince (n-1)*A.
+          // Alignée ici, plus "orientation" (jamais lue jusqu'ici).
+          const n           = refractiveIndex(mat, rayWL)
+          const orientation = (obs.params?.orientation || 0)*Math.PI/180
+          const deviation   = (n-1)*apex*Math.cos(orientation)
+          angle += deviation
           result.intersections.push({ x, y, type:'dispersion' })
           break
         }
 
         case 'filter': {
-          const center = obs.params?.centerWL    || 550
-          const bw     = obs.params?.bandwidth   || 50
+          const center = obs.params?.centerWL         || 550
+          const bw     = obs.params?.bandwidth        || 50
+          // FIX : "transmittance" (max) jamais appliquée, et T gaussien
+          // utilisé seulement comme seuil tout-ou-rien — un filtre à 50%
+          // laissait passer 100% de l'intensité sur sa λ centrale, aucune
+          // atténuation progressive réelle. Aligné sur le moteur WASM.
+          const maxT   = obs.params?.transmittance    ?? 1.0
           const sigma  = bw/2.355
-          const T      = Math.exp(-((rayWL-center)**2)/(2*sigma*sigma))
+          const T      = Math.exp(-((rayWL-center)**2)/(2*sigma*sigma)) * maxT
           if (T < 0.05) {
             alive = false
             result.intersections.push({ x, y, type:'blocked' })
           } else {
+            rayI *= T
             result.intersections.push({ x, y, type:'refraction' })
           }
           break
@@ -655,9 +631,14 @@ function runGeoJS(components, options = {}) {
           }
 
           if (R > 0.5) {
+            // FIX : le secondaire transmis utilisait `angle` déjà réaffecté
+            // à la valeur réfléchie — un rayon transmis doit continuer
+            // (à peu près) tout droit, pas repartir dans la direction du
+            // reflet. Capturer l'angle incident AVANT la réaffectation.
+            const incidentAngle = angle
             angle = 2*mirrorAngle - angle
             result.intersections.push({ x, y, type:'reflection' })
-            if (T > 0.05) secondaryRays.push({ ox:x, oy:y, angle, wl:rayWL, intensity:rayI*T })
+            if (T > 0.05) secondaryRays.push({ ox:x, oy:y, angle:incidentAngle, wl:rayWL, intensity:rayI*T })
             rayI *= R
           } else {
             result.intersections.push({ x, y, type:'refraction' })

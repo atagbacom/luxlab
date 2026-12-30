@@ -19,16 +19,18 @@ interface SidebarProps {
   components: ComponentDef[]
   experiences?: ExperienceDef[]
   onStartExperience?: (def: ExperienceDef) => void
-  onDragStart: (def: ComponentDef, e: React.DragEvent | React.TouchEvent) => void
+  // Fourni sur téléphone : un appui ajoute le composant au banc.
+  onPick?: (def: ComponentDef) => void
+  fullWidth?: boolean
 }
 
 // ─── Composant item ───────────────────────────────────────────────
 interface ComponentItemProps {
   def: ComponentDef
-  onDragStart: (def: ComponentDef, e: React.DragEvent | React.TouchEvent) => void
+  onPick?: (def: ComponentDef) => void
 }
 
-const ComponentItem: React.FC<ComponentItemProps> = ({ def, onDragStart }) => {
+const ComponentItem: React.FC<ComponentItemProps> = ({ def, onPick }) => {
   const [hovered, setHovered] = useState(false)
   const IconComponent = getComponentIcon(def.type)
 
@@ -38,11 +40,9 @@ const ComponentItem: React.FC<ComponentItemProps> = ({ def, onDragStart }) => {
       title={def.label}
       onDragStart={() => setDraggedComponent(def)}
       data-component-type={def.type}
-      // Support touch pour mobile
-      onTouchStart={(e) => {
-        e.preventDefault()
-        onDragStart(def, e)
-      }}
+      role={onPick ? 'button' : undefined}
+      tabIndex={onPick ? 0 : undefined}
+      onClick={() => onPick?.(def)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       style={{
@@ -95,12 +95,12 @@ const shortLabel = (label: string): string => {
 
 // ─── Sidebar principale ──────────────────────────────────────────
 export const Sidebar: React.FC<SidebarProps> = ({
-  components, experiences = [], onStartExperience, onDragStart,
+  components, experiences = [], onStartExperience, onPick, fullWidth = false,
 }) => {
   const { level, setLevel } = useAppStore()
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const [tpOpen, setTpOpen] = useState(false)
+  const [tpOpen, setTpOpen] = useState(true)
 
   // Grouper et filtrer par catégorie + niveau + recherche
   const grouped = useMemo(() => {
@@ -125,7 +125,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setCollapsed((s) => ({ ...s, [cat]: !s[cat] }))
 
   return (
-    <aside data-tour="sidebar" style={styles.sidebar}>
+    <aside data-tour="sidebar" style={fullWidth ? { ...styles.sidebar, width: '100%', borderRight: 'none' } : styles.sidebar}>
 
       {/* En-tête */}
       <div style={styles.header}>
@@ -162,7 +162,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div style={styles.group}>
           <button style={styles.catHeader} onClick={() => setTpOpen((v) => !v)}>
             <span style={styles.catLabel}>TP guidés</span>
-            <span style={styles.catCount}>{experiences.length}</span>
+            <span style={styles.catCount}>{experiences.filter((exp) => exp.level || level !== 'beginner').length}</span>
             <svg
               width="12" height="12" viewBox="0 0 12 12" fill="none"
               style={{ ...styles.chevron, transform: tpOpen ? 'rotate(0deg)' : 'rotate(-90deg)' }}
@@ -173,7 +173,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
           {tpOpen && (
             <div style={styles.tpList}>
-              {experiences.map((exp) => (
+              {experiences.filter((exp) => exp.level || level !== 'beginner').map((exp) => (
                 <button
                   key={exp.id}
                   style={styles.tpItem}
@@ -181,6 +181,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => onStartExperience?.(exp)}
                 >
                   {exp.title}
+                  {exp.level && <span style={{ display: 'block', fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>{exp.level}</span>}
                 </button>
               ))}
             </div>
@@ -225,7 +226,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <ComponentItem
                     key={def.type}
                     def={def}
-                    onDragStart={onDragStart}
+                    onPick={onPick}
                   />
                 ))}
               </div>

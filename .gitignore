@@ -30,3 +30,6 @@ prompt.txt
 *.njsproj
 *.sln
 *.sw?
+
+# Suivi des classes (prénoms d'élèves) — ne jamais publier
+classes.local.json*

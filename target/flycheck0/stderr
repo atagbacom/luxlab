@@ -1,4 +1,0 @@
-warning: profiles for the non root package will be ignored, specify profiles at the workspace root:
-package:   /home/ubuntu/Bureau/WorkSpace/personnel/opensource/luxlab/luxlab-engine/Cargo.toml
-workspace: /home/ubuntu/Bureau/WorkSpace/personnel/opensource/luxlab/Cargo.toml
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.09s

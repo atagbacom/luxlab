@@ -31,7 +31,7 @@ export class FieldRenderer {
     container.removeChildren()
 
     for (const profile of profiles) {
-      const { samples, wavelength, planeX } = profile
+      const { samples, wavelength, planeX, planeY = 0 } = profile
       if (!samples?.length) continue
 
       const [r, g, b] = wlToRGB(wavelength)
@@ -41,7 +41,7 @@ export class FieldRenderer {
       const bandH     = screenPxH / N + 0.5
 
       const sx = planeX * zoom.x + pan.x
-      const sy = pan.y                                // axe optique = centre canvas
+      const sy = planeY * zoom.y + pan.y
 
       // Fond noir
       const bg = new PIXI.Graphics()

@@ -1,33 +1,156 @@
-# LuxLab 🔬
+# LuxLab
 
-> Open-source light physics simulation platform
+**Des travaux pratiques d'optique à faire sur un téléphone, avec des mesures, un graphe et un compte rendu.**
 
-Simulate light in all its states — geometric, wave, quantum, nuclear, spectroscopic —
-in a single unified environment. Built for students, researchers, and professionals.
-Designed to run offline on low-end hardware.
+LuxLab est un simulateur libre d'optique pour le lycée et la licence. L'élève place une source, une lentille ou des fentes sur un banc virtuel, mesure, trace sa droite et rend un compte rendu en PDF. L'enseignant voit qui a terminé et à quelle étape les autres sont arrêtés.
 
-## Modules
-- Geometric Optics
-- Wave Optics  
-- Quantum Optics
-- Nuclear / Radiation
-- Spectroscopy
-- Electromagnetism
+## Trois TP complets
 
-## Stack
-- Frontend: React + Vite + Three.js + TailwindCSS
-- Physics engine: Rust → WASM
-- Collaboration: Yjs + WebRTC (works LAN, no internet needed)
-- File format: .lux (open JSON-based format)
+| TP | Niveau | Ce que l'élève trouve |
+| --- | --- | --- |
+| Lentille convergente | Seconde à Licence 1 | la distance focale, par la relation de conjugaison |
+| Fentes de Young | Terminale, Licence 1 | la longueur d'onde du laser, par la pente de i en fonction de D |
+| Loi de Malus | Terminale, Licence 1 | la proportionnalité entre l'intensité et cos²θ |
 
-## Getting Started
+Chaque TP suit les mêmes étapes : observer, prédire, mesurer, exploiter, conclure. Pendant un TP, LuxLab n'affiche pas l'interfrange : l'élève la mesure avec deux curseurs.
+
+## En classe
+
+Sur l'ordinateur de l'enseignant :
+
 ```bash
 npm install
-npm run dev
+npm run classe
 ```
 
-## Vision
-One tool. All of light. For everyone — from Cotonou to MIT.
+La commande affiche l'adresse à ouvrir sur les téléphones reliés au même Wi-Fi. Internet n'est pas nécessaire une fois l'installation faite.
 
-## License
-MIT
+1. L'enseignant ouvre **Classe → Enseignant**, crée sa classe et donne le code de 5 lettres.
+2. Les élèves ouvrent **Classe → Élève** et entrent leur prénom et le code.
+3. Le tableau montre l'avancement de chacun et s'exporte en CSV.
+4. **Classe → À plusieurs** permet de manipuler le même montage à plusieurs.
+
+**Sans ordinateur en classe**, l'élève fait son TP seul, copie son code de résultat à la fin et l'envoie par messagerie. L'enseignant colle les codes reçus dans **Classe → Enseignant**.
+
+À savoir :
+
+- Le suivi (prénoms et avancement) reste sur l'ordinateur de l'enseignant, dans `classes.local.json`, un mois au plus. Les réponses des élèves ne sont pas envoyées.
+- Un code de résultat n'est pas une preuve : un élève habile peut en fabriquer un. Il sert au suivi, pas à la notation.
+- Certains réseaux Wi-Fi empêchent les appareils de se parler. Dans ce cas, un partage de connexion fonctionne en général mieux.
+
+## Sans connexion
+
+Ouvert une première fois depuis un site en HTTPS, LuxLab se garde dans le navigateur et se rouvre sans réseau. Cela ne vaut pas pour l'adresse locale donnée par `npm run classe` (en HTTP) : là, l'ordinateur de l'enseignant doit rester allumé pour rouvrir la page.
+
+## Limites du modèle
+
+- 1 pixel du banc vaut 1 mm.
+- Les franges sont calculées sur un seul axe, en lumière cohérente et pour de petits angles (environ 15°).
+- Les tests comparent les montages d'optique à la formule du cours, avec un écart maximal de 2 %.
+- La physique nucléaire, la physique quantique et l'électromagnétisme sont des modules expérimentaux, visibles au niveau « Recherche » seulement.
+
+## Stack
+
+| Domaine | Technologie |
+| --- | --- |
+| Interface | React 19 + TypeScript |
+| Outillage / dev server | Vite |
+| Moteur physique | Rust → WebAssembly (`wasm-bindgen`, `wasm-pack`) |
+| Rendu du banc optique | Pixi.js (canvas) |
+| Graphes de résultats | Recharts + Canvas 2D |
+| État applicatif | Zustand |
+| Banc partagé | Yjs + y-webrtc, serveur de classe Node (`bin/classe.js`) |
+| Export | jsPDF |
+| Tests unitaires JS/TS | Vitest |
+| Tests physiques Rust | `cargo test` |
+| Tests end-to-end | Playwright |
+
+## Fonctionnalités / modules physiques
+
+Les modules ci-dessous correspondent aux fichiers réellement présents dans `packages/engine-rust/src/`, exposés au front via des fonctions `wasm_bindgen` (`run_simulation`, `compute_young`, `compute_decay`, `run_fdtd`, etc.) :
+
+- **Optique géométrique** (`geo/`) — tracé de rayons à travers des composants (lentilles, dioptres, miroirs...), indice de réfraction dispersif par matériau, déviation chromatique dans un prisme, conversion longueur d'onde → couleur RVB visible.
+- **Optique ondulatoire** (`wave/`) — fentes de Young (profil d'intensité `I(y) = sinc²(β)·cos²(δ)`, interfrange, ordres des maxima), réseau de diffraction, interféromètre de Michelson, polarisation (loi de Malus et matrices de Jones).
+- **Physique nucléaire** (`nuclear/`) — décroissance radioactive (loi exponentielle `A(t) = A₀·e^(-λt)`, activité, période), atténuation des rayonnements gamma dans la matière (interpolation log-log sur données tabulées type NIST), dosimétrie d'une source ponctuelle (`D = Γ·E·A/d²`).
+- **Physique quantique** (`quantum/`) — effet photoélectrique (relation d'Einstein `E_c = hf − W`), diffusion Compton, particule dans un puits de potentiel infini (équation de Schrödinger 1D : niveaux d'énergie et fonctions d'onde), corrélations quantiques et inégalités de Bell (paramètre CHSH, violation jusqu'à la borne de Tsirelson 2√2).
+- **Spectroscopie** (`spectro/`) — spectres de raies atomiques par élément, spectre solaire (corps noir à 5778 K + raies d'absorption de Fraunhofer), identification d'un élément à partir d'une longueur d'onde mesurée.
+- **Électromagnétisme** (`em/`) — propagation d'onde 2D par différences finies dans le domaine temporel (FDTD) avec couche absorbante PML (Perfectly Matched Layer) et obstacles diélectriques.
+
+Autour de ce moteur, l'application ajoute :
+
+- un **banc optique interactif** (glisser-déposer, rendu Pixi.js, mesures) ;
+- une **architecture à plugins** (`LuxPlugin`) permettant d'ajouter composants, panneaux de résultats, gabarits d'expérience et TP guidés, packagés en `.luxpkg` (voir `examples/`) ;
+- un **moteur de TP guidés** (prédiction, tableau de mesures, graphe, compte rendu) ;
+- le **suivi de classe** et le **banc partagé** (Yjs / WebRTC) ;
+- l'**export PDF** des résultats et la sauvegarde/chargement de sessions au format `.lux` ;
+- une **application installable** qui s'ouvre sans connexion (PWA).
+
+## Structure du projet
+
+```text
+luxlab/
+├── src/                        Application React/TypeScript (front-end principal)
+│   ├── canvas/                   Rendu Pixi.js du banc optique, tracé de rayons, outils de mesure
+│   ├── engine/                    Orchestration des calculs (bridge WASM / repli JS)
+│   ├── plugins/@luxlab/           Modules physiques : geo-optics, wave-optics, nuclear, quantum, spectroscopy, em
+│   ├── experience/                 Moteur des TP guidés, TP d'optique (`tp/`), compte rendu PDF
+│   ├── classroom/                  Classe : suivi, codes de résultat
+│   ├── panels/                     Panneaux de résultats, formules, graphes
+│   ├── core/plugin-api/            API d'extension par plugins (LuxPlugin)
+│   ├── store/                      État global (Zustand)
+│   ├── collaboration/              Collaboration temps réel (Yjs / WebRTC)
+│   └── wasm/                       Sortie du build wasm-pack (générée, non versionnée à la main)
+├── packages/engine-rust/       Moteur physique Rust (crate `luxlab_engine`)
+│   └── src/
+│       ├── geo/                    Tracé de rayons, optique géométrique
+│       ├── wave/                    Young, réseaux, Michelson, polarisation
+│       ├── nuclear/                Décroissance, atténuation, dosimétrie
+│       ├── quantum/                Photoélectrique, Compton, Schrödinger, Bell
+│       ├── spectro/                Spectres atomiques, raies de Fraunhofer
+│       └── em/                      FDTD 2D
+├── examples/                   Plugins d'exemple (.luxpkg) et scripts de packaging/validation
+├── bin/                        Serveur de classe (`classe.js`) et commande `luxlab`
+├── docs/                       Règles d'interface
+├── deploy/                     Exemple de configuration Apache
+└── public/                     Assets statiques et fichiers PWA (manifest, icônes)
+```
+
+## Installation et usage
+
+### Prérequis
+
+- Node.js ≥ 22.13
+- Rust stable ≥ 1.75, avec [`wasm-pack`](https://rustwasm.github.io/wasm-pack/) (nécessaire uniquement pour recompiler le moteur physique)
+
+### Mise en route
+
+```bash
+# Installer les dépendances JS
+npm install
+
+# Construire le moteur physique Rust → WebAssembly
+npm run build:wasm
+
+# Lancer le serveur de développement (http://localhost:5173)
+npm run dev
+
+# Build de production
+npm run build
+```
+
+### Tests
+
+```bash
+npm run test:rust   # Tests physiques du moteur Rust (cargo test)
+npm run test:js     # Tests unitaires JS/TS (Vitest)
+npm run test:e2e     # Tests end-to-end (Playwright)
+npm test             # test:js + test:rust
+```
+
+## Contribuer
+
+Le guide de contribution (`CONTRIBUTING.md`) détaille l'architecture du flux de simulation, comment ajouter un composant optique ou un nouveau moteur physique, et les conventions de code et de tests du projet.
+
+## Licence
+
+MIT — voir [`LICENSE`](./LICENSE).

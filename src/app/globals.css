@@ -1,6 +1,7 @@
 /* ─── LuxLab v2 — Design tokens ─────────────────────────────────── */
 
 :root {
+    color-scheme: dark;
     /* Surfaces */
     --lb-bg: #0e0e0c;
     --surface-1: #1a1a17;
@@ -49,6 +50,7 @@
    (data-theme posé sur <html> par useAppStore, cf. theme/toggleTheme).
 */
 :root[data-theme='light'] {
+    color-scheme: light;
     --lb-bg: #f8f9fa;
     --surface-1: #ffffff;
     --surface-2: #f1f2f4;
@@ -101,6 +103,14 @@ body {
 }
 
 /* ─── Scrollbars ─────────────────────────────────────────────────── */
+/* Firefox ignore ::-webkit-scrollbar */
+@supports not selector(::-webkit-scrollbar) {
+    * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--border-strong) transparent;
+    }
+}
+
 ::-webkit-scrollbar {
     width: 4px;
     height: 4px;

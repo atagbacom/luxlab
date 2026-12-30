@@ -45,6 +45,7 @@ const screenDistance = distance('Distance fentes-écran D', 'slit2', 'screen', 1
 
 export const TP_YOUNG: ExperienceDef = {
   id: 'tp-young',
+  theme: 'Interférences et diffraction',
   title: 'Fentes de Young',
   level: 'Terminale · Licence 1',
   description: 'Mesurer la longueur d\'onde d\'un laser à partir des franges d\'interférence.',
@@ -119,6 +120,7 @@ const analyser = paramControl('Angle de l\'analyseur', '°', 'polarizer', 'angle
 
 export const TP_MALUS: ExperienceDef = {
   id: 'tp-malus-guide',
+  theme: 'Polarisation',
   title: 'Loi de Malus',
   level: 'Terminale · Licence 1',
   description: 'Établir la loi qui relie l\'intensité transmise à l\'angle entre deux polariseurs.',
@@ -184,6 +186,7 @@ const objectDistance = distance('Distance objet-lentille p', 'lens', 'source', 1
 
 export const TP_LENTILLE: ExperienceDef = {
   id: 'tp-lentille',
+  theme: 'Lentilles et vision',
   title: 'Lentille convergente',
   level: 'Seconde · Première · Licence 1',
   description: 'Mesurer la distance focale d\'une lentille par la relation de conjugaison.',

@@ -200,6 +200,9 @@ export interface CoupledSimResult {
     fieldProfiles: FieldProfile1D[]
     waveResults: WaveResultsV2
 
+    // Grandeurs lues directement sur le montage (cf. readings.ts)
+    readings?: import('./readings').Readings
+
     // Domaines spécialisés
     nuclearResults?: NuclearResults
     quantumResults?: QuantumResults

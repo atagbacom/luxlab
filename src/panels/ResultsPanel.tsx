@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react'
+import { QUANTITIES, type Quantity, type Readings } from '../engine/readings'
 import { YoungIntensityChart, DispersionChart, DecayChart, AttenuationChart } from './charts'
 import { FormulaPanel } from './FormulaPanel'
 import { useMeasureStore } from '../canvas/useMeasureStore'
@@ -43,7 +44,7 @@ const ResultRow: React.FC<{
 }> = ({ label, value, unit, hint }) => (
     <div style={styles.resultRow} title={hint}>
         <span style={styles.resultLabel}>{label}</span>
-        <span style={styles.resultValue}>{formatPhysical(value, unit)}</span>
+        <span style={styles.resultValue}>{typeof value === 'string' ? `${value} ${unit}`.trim() : formatPhysical(value, unit)}</span>
     </div>
 )
 
@@ -91,6 +92,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
     const spectro = results?.spectroResults as Record<string, unknown> | undefined
     const em = results?.emResults as Record<string, unknown> | undefined
     const images = results?.images as Array<Record<string, unknown>> | undefined
+    const readings = (results?.readings ?? {}) as Readings
     const durationMs = results?.durationMs as number | undefined
 
     // ── Détection du domaine actif ────────────────────────────────
@@ -164,10 +166,10 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                                 {images!.map((img, i) => (
                                     <div key={i} style={styles.imageCard}>
                                         <div style={styles.imageType}>
-                                            {img.real ? '🔵 Image réelle' : '🟡 Image virtuelle'}
+                                            {images!.length > 1 ? `Lentille ${i + 1} · ` : ''}{img.real ? '🔵 Image réelle' : '🟡 Image virtuelle'}
                                         </div>
                                         <ResultRow
-                                            label="Grossissement"
+                                            label="Grandissement"
                                             value={img.magnification}
                                             unit=""
                                             hint="m = -d_image / d_objet"
@@ -194,7 +196,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                                         <YoungIntensityChart
                                             profile={wave.youngProfile as { y: number; I: number }[]}
                                             interfrange={hideInterfrange ? undefined : wave.interfrange as number}
-                                            showCursors={Boolean(wave.interfrange)}
+                                            showCursors={components.some((c) => c.type === 'slit2')}
                                             compact={compact}
                                             wavelength={
                                                 sourceLens.source
@@ -361,8 +363,16 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                             </Section>
                         )}
 
+                        {Object.keys(readings).length > 0 && (
+                            <Section title="Grandeurs mesurées">
+                                {(Object.keys(readings) as Quantity[]).map((q) => (
+                                    <ResultRow key={q} label={QUANTITIES[q].label} value={readings[q]} unit={QUANTITIES[q].unit} />
+                                ))}
+                            </Section>
+                        )}
+
                         {/* Aucun résultat */}
-                        {!hasWave && !hasNuclear && !hasQuantum && !hasSpectro && !hasEM && !hasImages && (
+                        {!Object.keys(readings).length && !hasWave && !hasNuclear && !hasQuantum && !hasSpectro && !hasEM && !hasImages && (
                             <div style={styles.noResults}>
                                 La simulation a terminé mais n'a produit aucun résultat
                                 identifiable pour ce montage.
@@ -375,7 +385,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                 {tab === 'formulas' && (
                     <FormulaPanel
                         components={components}
-                        results={results}
+                        results={hideInterfrange && wave ? { ...results, waveResults: { ...wave, interfrange: undefined } } : results}
                     />
                 )}
 

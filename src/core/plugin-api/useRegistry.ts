@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ComponentDef, ExperienceDef, TemplateDef } from '../../types'
-import { TP_OPTIQUE } from '../../experience/tp'
+import { OFFICIAL_TEMPLATES, OFFICIAL_TPS, useLibrary } from '../../catalog/useLibrary'
+import { toExperience, toTemplate } from '../../catalog/pack'
 
 // ─── Registry singleton (côté JS) ────────────────────────────────
 // Charge tous les plugins officiels au démarrage et expose
@@ -215,8 +216,8 @@ interface RegistryState {
 export function useRegistry(): RegistryState {
     const [state, setState] = useState<RegistryState>({
         componentDefs: BUILTIN_COMPONENTS,
-        experiences: TP_OPTIQUE,
-        templates: [],
+        experiences: OFFICIAL_TPS,
+        templates: OFFICIAL_TEMPLATES,
         loaded: false,
     })
 
@@ -257,8 +258,8 @@ export function useRegistry(): RegistryState {
                     componentDefs: extraComponents.length > 0
                         ? mergeComponents(BUILTIN_COMPONENTS, extraComponents)
                         : BUILTIN_COMPONENTS,
-                    experiences: [...TP_OPTIQUE, ...extraExperiences],
-                    templates: extraTemplates,
+                    experiences: [...OFFICIAL_TPS, ...extraExperiences],
+                    templates: [...OFFICIAL_TEMPLATES, ...extraTemplates],
                     loaded: true,
                 })
             }
@@ -268,7 +269,13 @@ export function useRegistry(): RegistryState {
         return () => { cancelled = true }
     }, [])
 
-    return state
+    // Les TP et montages de l'utilisateur viennent en premier.
+    const packs = useLibrary((s) => s.packs)
+    return useMemo(() => ({
+        ...state,
+        experiences: [...packs.flatMap((p) => (p.luxlab === 'tp' ? [{ ...toExperience(p), theme: 'Mes TP' }] : [])), ...state.experiences],
+        templates: [...packs.flatMap((p) => (p.luxlab === 'montage' ? [toTemplate(p)] : [])), ...state.templates],
+    }), [state, packs])
 }
 
 // ─── Fusion sans doublons ─────────────────────────────────────────

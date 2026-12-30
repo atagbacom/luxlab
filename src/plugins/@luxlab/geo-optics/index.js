@@ -1,3 +1,4 @@
+import { prismDeviation, refractiveIndex } from '../../../engine/materials'
 import { LuxPlugin }                        from '../../../core/plugin-api/index.js'
 import GeoResultsPanel                      from './GeoResultsPanel.jsx'
 import { wavelengthToCSS, wavelengthToCSSFast } from '../../../core/colorScience'
@@ -518,15 +519,9 @@ export function runGeoJS(components, options = {}) {
 
         case 'prism': {
           const mat  = obs.params?.material   || 'BK7'
-          const apex = (obs.params?.apexAngle || 60)*Math.PI/180
-          // FIX : formule ad hoc (n-nRef)*apex*3 — un increment chromatique
-          // seul (pas la déviation totale) avec un facteur ×3 sans base
-          // physique, incohérente avec le moteur WASM qui utilise la
-          // formule standard de déviation d'un prisme mince (n-1)*A.
-          // Alignée ici, plus "orientation" (jamais lue jusqu'ici).
-          const n           = refractiveIndex(mat, rayWL)
           const orientation = (obs.params?.orientation || 0)*Math.PI/180
-          const deviation   = (n-1)*apex*Math.cos(orientation)
+          const D           = prismDeviation(mat, obs.params?.apexAngle || 60, rayWL)
+          const deviation   = (D ?? 0)*Math.PI/180*Math.cos(orientation)
           angle += deviation
           result.intersections.push({ x, y, type:'dispersion' })
           break
@@ -834,15 +829,5 @@ function buildRays(source, sourceType, p, numRays, wl, intensity) {
 }
 
 // ─── Indice de réfraction Cauchy (une seule définition) ───────────
-
-function refractiveIndex(material, wl_nm) {
-  const wl = wl_nm/1000
-  const table = {
-    'BK7':[1.5168,0.00420], 'Fused Silica':[1.4580,0.00354],
-    'Sapphire':[1.7550,0.01080], 'ZnSe':[2.4360,0.09000], 'CaF2':[1.4260,0.00270],
-  }
-  const [a,b] = table[material] || [1.5168,0.00420]
-  return a + b/(wl*wl)
-}
 
 export default plugin

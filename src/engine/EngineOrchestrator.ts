@@ -4,7 +4,11 @@
 
 import { propagateField } from './FieldPropagator'
 import { bridge } from './UnifiedBridge'
-import type { ConjugateImage, CoupledSimResult, FieldProfile1D, EMResults } from './types'
+import { conjugateImages } from './conjugateImages'
+import { directReadings, HC_EV_NM } from './readings'
+import { prismDeviation, refractiveIndex } from './materials'
+import { ATOMIC_SPECTRA } from '../plugins/@luxlab/spectroscopy/spectra'
+import type { CoupledSimResult, FieldProfile1D, EMResults } from './types'
 import type { PhysicsDomain } from '../types'
 
 // ─── Détection des domaines physiques ────────────────────────────
@@ -89,33 +93,25 @@ function emptyResult(): CoupledSimResult {
   }
 }
 
-// ─── Images conjuguées ────────────────────────────────────────────
-// 1/OA' − 1/OA = 1/f'. Un faisceau parallèle équivaut à un objet à
-// l'infini : son image est au foyer, sans grossissement défini.
+export { conjugateImages }
 
-const COLLIMATED = new Set(['parallel', 'gaussian', 'laser'])
+// Le traceur WASM dévie de (n − 1)·A, exact pour un prisme mince
+// seulement : 31° au lieu de 39° pour un prisme de 60°. On lui donne donc
+// l'angle mince équivalent, qui dépend de λ : une source à la fois.
+type Bench = Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>
 
-export function conjugateImages(
-  components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>
-): ConjugateImage[] {
-  const images: ConjugateImage[] = []
-  for (const source of components.filter(c => c.type === 'source')) {
-    let atInfinity = COLLIMATED.has(String(source.params.sourceType ?? 'parallel'))
-    let object = { x: source.x, y: source.y }
-    const lenses = components.filter(c => c.type === 'lens' && c.x > source.x).sort((a, b) => a.x - b.x)
-    for (const lens of lenses) {
-      const f = Number(lens.params.focalLength ?? 50)
-      const p = lens.x - object.x
-      if (!atInfinity && Math.abs(p - f) < 1e-9) { atInfinity = true; continue }
-      const distance = atInfinity ? f : (p * f) / (p - f)
-      const magnification = atInfinity ? NaN : -distance / p
-      const y = atInfinity ? lens.y : lens.y + magnification * (object.y - lens.y)
-      object = { x: lens.x + distance, y }
-      images.push({ ...object, magnification, real: distance > 0, fromLens: lens.id, distance })
-      atInfinity = false
-    }
-  }
-  return images
+export function tracingGroups(components: Bench): Bench[] {
+  const sources = components.filter((c) => c.type === 'source')
+  if (sources.length === 0 || !components.some((c) => c.type === 'prism')) return [components]
+  return sources.map((source) => {
+    const wl = Number(source.params.wavelength ?? 550)
+    return components.filter((c) => c.type !== 'source' || c === source).map((c) => {
+      if (c.type !== 'prism') return c
+      const material = String(c.params.material ?? 'BK7')
+      const D = prismDeviation(material, Number(c.params.apexAngle ?? 60), wl)
+      return D === null ? c : { ...c, params: { ...c.params, apexAngle: D / (refractiveIndex(material, wl) - 1) } }
+    })
+  })
 }
 
 // ─── Orchestrateur ────────────────────────────────────────────────
@@ -195,6 +191,7 @@ export class EngineOrchestrator {
       } catch { /* dégradé silencieux */ }
     }
 
+    result.readings = directReadings(components)
     result.durationMs = performance.now() - t0
     return result
   }
@@ -214,16 +211,18 @@ export class EngineOrchestrator {
     // Puis tenter le vrai tracé WASM
     if (bridge.isReady) {
       try {
-        const geoResult = await bridge.runSimulation(components, {
-          numRays: options.numRays ?? 7,
-          rayLength: options.canvasWidth ?? 1200,
-          aberrations: options.fidelity === 'precise' || options.fidelity === 'max',
-        }) as CoupledSimResult
-
-        if (geoResult?.rays?.length > 0) {
-          result.rays = geoResult.rays
-          result.intersections = geoResult.intersections ?? []
+        const rays: CoupledSimResult['rays'] = []
+        const intersections: CoupledSimResult['intersections'] = []
+        for (const group of tracingGroups(components)) {
+          const geoResult = await bridge.runSimulation(group, {
+            numRays: options.numRays ?? 7,
+            rayLength: options.canvasWidth ?? 1200,
+            aberrations: options.fidelity === 'precise' || options.fidelity === 'max',
+          }) as CoupledSimResult
+          rays.push(...(geoResult?.rays ?? []))
+          intersections.push(...(geoResult?.intersections ?? []))
         }
+        if (rays.length > 0) { result.rays = rays; result.intersections = intersections }
       } catch (err) {
         console.warn('[Orchestrator] Ray tracer WASM échoué:', (err as Error).message)
         // Les rayons de démo restent affichés
@@ -341,7 +340,7 @@ export class EngineOrchestrator {
     if (!src) return null
 
     const wl = Number(src.params.wavelength ?? 700)
-    const E = 1240 / wl
+    const E = HC_EV_NM / wl
 
     return {
       photoelectric: {
@@ -369,7 +368,9 @@ export class EngineOrchestrator {
       ? fieldProfiles[0].wavelength
       : Number(components.find(c => c.type === 'source')?.params?.wavelength ?? 550)
 
-    return { element, effectiveWavelength: effectiveWl, filteredByField: fieldProfiles.length > 0 }
+    const lines = ATOMIC_SPECTRA[element]
+      ?.map((l) => ({ wl_nm: l.wl, name: l.name, intensity: l.I }))
+    return { element, effectiveWavelength: effectiveWl, filteredByField: fieldProfiles.length > 0, lines }
   }
 
   // ─── FDTD ─────────────────────────────────────────────────────

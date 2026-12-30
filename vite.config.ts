@@ -47,4 +47,10 @@ self.addEventListener('fetch', (e) => {
 })
 `
 
-export default defineConfig({ plugins: [react(), offline()] })
+// `node bin/classe.js` à côté de `npm run dev` : la classe marche aussi en dev.
+const classe = 'http://localhost:8080'
+
+export default defineConfig({
+  plugins: [react(), offline()],
+  server: { proxy: { '/api': { target: classe }, '/signaling': { target: classe, ws: true } } },
+})

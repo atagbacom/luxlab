@@ -4,6 +4,7 @@ import type { FormulaDef } from '../types'
 
 interface ComponentSnapshot {
     type: string
+    x?: number
     params: Record<string, unknown>
 }
 
@@ -15,11 +16,12 @@ export function buildYoungFormula(
 ): FormulaDef | null {
     const source = components.find((c) => c.type === 'source')
     const slit = components.find((c) => c.type === 'slit2')
-    if (!source || !slit || !result?.interfrange) return null
+    const screen = components.find((c) => c.type === 'screen')
+    if (!source || !slit || !screen || !result?.interfrange) return null
 
     const wl = Number(source.params.wavelength ?? 550)       // nm
     const d = Number(slit.params.separation ?? 0.5)         // mm
-    const D = Number(slit.params.screenDistance ?? 300)     // mm
+    const D = (screen.x ?? 0) - (slit.x ?? 0)                // mm (1 px = 1 mm)
     const i = result.interfrange                             // mm
 
     return {
@@ -41,24 +43,22 @@ export function buildYoungFormula(
 
 export function buildMalusFormula(
     components: ComponentSnapshot[],
-    result: { transmittance?: number; intensity_out?: number } | null
+    result: { malusFinal?: number; malusAngle?: number } | null
 ): FormulaDef | null {
     const polarizers = components.filter((c) => c.type === 'polarizer')
-    if (polarizers.length < 2 || !result?.transmittance) return null
+    if (polarizers.length !== 2 || result?.malusFinal === undefined) return null
 
-    const a1 = Number(polarizers[0].params.angle ?? 0)
-    const a2 = Number(polarizers[1].params.angle ?? 0)
-    const deltaTheta = Math.abs(a2 - a1)
+    const deltaTheta = result.malusAngle ?? 0
 
     return {
         id: 'malus-law',
         name: 'Loi de Malus',
         latex: 'I = I_0 \\cos^2(\\theta)',
-        plainText: 'I = I₀ · cos²(θ)',
+        plainText: 'I/I₁ = cos²(θ)',
         variables: [
             { symbol: 'θ', value: deltaTheta, unit: '°', label: 'angle relatif' },
         ],
-        result: { symbol: 'T = I/I₀', value: result.transmittance, unit: '' },
+        result: { symbol: 'I/I₁', value: result.malusFinal, unit: '' },
         appliesWhen: (types) =>
             types.filter((t) => t === 'polarizer').length >= 2,
     }
@@ -104,7 +104,7 @@ export function buildGratingFormula(
 
 export function buildLensFormula(
     components: ComponentSnapshot[],
-    result: { images?: { magnification: number; x: number; fromLens: string }[] } | null
+    result: { images?: { distance: number }[] } | null
 ): FormulaDef | null {
     const lens = components.find((c) => c.type === 'lens')
     const image = result?.images?.[0]
@@ -121,9 +121,9 @@ export function buildLensFormula(
             { symbol: "f'", value: f, unit: 'mm', label: 'distance focale' },
         ],
         result: {
-            symbol: 'm',
-            value: image.magnification,
-            unit: '',
+            symbol: "OA'",
+            value: image.distance,
+            unit: 'mm',
         },
         appliesWhen: (types) => types.includes('lens'),
     }
@@ -199,10 +199,18 @@ export function resolveActiveFormulas(
 ): FormulaDef[] {
     const formulas: FormulaDef[] = []
 
+    // Les résultats sont rangés par domaine ; les formules les lisent à plat.
+    const flat = {
+        ...results,
+        ...(results.waveResults as object | undefined),
+        ...(results.nuclearResults as object | undefined),
+        ...((results.quantumResults as { bell?: object } | undefined)?.bell),
+    }
+
     for (const builder of FORMULA_BUILDERS) {
         try {
             // Chaque builder sait extraire ce dont il a besoin depuis `results`
-            const formula = builder(components, results)
+            const formula = builder(components, flat)
             if (formula) formulas.push(formula)
         } catch {
             // Un builder qui échoue n'empêche pas les autres de s'afficher

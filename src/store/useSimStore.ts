@@ -22,6 +22,8 @@ interface SimStore {
   // session sauvegardée (les composants ont déjà leur id, contrairement
   // à addComponent qui en génère un nouveau à chaque appel).
   loadComponents: (components: SimComponent[]) => void
+  // Modifie le montage en gardant sélection et résultats affichés.
+  editComponents: (components: SimComponent[]) => void
 
   // Sélection
   selectedId:  string | null
@@ -95,6 +97,8 @@ export const useSimStore = create<SimStore>((set) => ({
   },
 
   clearComponents: () => set({ components: [], selectedId: null, results: null }),
+
+  editComponents: (components) => set({ components }),
 
   loadComponents: (components) => set({ components, selectedId: null, results: null }),
 

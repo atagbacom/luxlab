@@ -81,7 +81,7 @@ plugin.addComponent({
   label:    'Polariseur',
   icon:     '↕',
   moduleId: '@luxlab/wave-optics',
-  category: 'Polarisation', level: 'l2',
+  category: 'Polarisation', level: 'beginner',
   defaultParams: {
     angle:         0,
     transmittance: 1.0,
@@ -129,37 +129,6 @@ plugin.addComponent({
   render: () => ({ shape:'rect', color:'#2980b9' }),
 })
 
-// ─── Moteur ondulatoire (JS pur en attendant WASM) ────────────────
-
-// ─── Calculs JS pur ───────────────────────────────────────────────
-
-function computeYoungJS({ wl, d, a, D, steps=500 }) {
-  const lambda = wl * 1e-6   // nm → mm
-  const halfH  = 12
-  return Array.from({ length:steps }, (_, i) => {
-    const y    = -halfH + (i/(steps-1))*halfH*2
-    const sinT = y / Math.sqrt(y*y + D*D)
-    const beta = lambda > 0 ? Math.PI*a*sinT/lambda : 0
-    const delta= lambda > 0 ? Math.PI*d*sinT/lambda : 0
-    const diff = Math.abs(beta)<1e-10 ? 1 : (Math.sin(beta)/beta)**2
-    const inter= Math.cos(delta)**2
-    return { y, I: diff*inter }
-  })
-}
-
-function computeGratingJS(wl, params={}) {
-  const d       = 1e6 / (params.spacing || 600)   // nm par trait
-  const maxOrd  = params.maxOrder || 3
-  const lambda  = wl
-  const maxima  = []
-  for (let m = -maxOrd; m <= maxOrd; m++) {
-    const sinT = m * lambda / d
-    if (Math.abs(sinT) <= 1) {
-      maxima.push({ order:m, angle: Math.asin(sinT)*180/Math.PI })
-    }
-  }
-  return maxima
-}
 // ─── Panneau résultats ────────────────────────────────────────────
 
 plugin.addPanel({
@@ -184,7 +153,7 @@ plugin.addTemplate({
       params:{ wavelength:632, intensity:1.0, coherence:'high', polarization:'none' } },
     { id:'slit-1', type:'slit2',  x:280, y:220,
       params:{ separation:0.5, slitWidth:0.1, screenDistance:300 } },
-    { id:'scr-1',  type:'screen', x:540, y:220,
+    { id:'scr-1',  type:'screen', x:580, y:220,
       params:{ height:160, sensitivity:1.0, detectorType:'screen' } },
   ],
 })
@@ -206,104 +175,7 @@ plugin.addTemplate({
   ],
 })
 
-// ─── Expériences ─────────────────────────────────────────────────
-
-plugin.addExperience({
-  id:               'exp-young-measure',
-  title:            'Mesure de λ par les fentes de Young',
-  description:      'Déterminer la longueur d\'onde d\'un laser par la mesure de l\'interfrange.',
-  estimatedDuration:'90min',
-  objectives: [
-    'Observer les franges d\'interférence',
-    'Mesurer l\'interfrange i',
-    'Calculer λ = i·d/D',
-    'Étudier l\'influence de d sur i',
-  ],
-  theory:
-    "Deux fentes séparées de d, éclairées par une source cohérente de longueur d'onde λ, " +
-    "produisent sur un écran à distance D des franges d'interfrange i = λD/d.",
-  initialState: { components:[], settings:{} },
-  steps: [
-    {
-      id:1, title:'Source laser',
-      instruction:'Place une source laser rouge (λ entre 620 et 650 nm).',
-      hint:"Glisse 'Source lumineuse' → règle λ entre 620 et 650 nm",
-      validate:{ type:'param-range', componentType:'source',
-        param:'wavelength', min:620, max:650 },
-      onSuccess:'Source laser rouge configurée.',
-      onError:'La longueur d\'onde doit être entre 620 et 650 nm.',
-    },
-    {
-      id:2, title:'Fentes de Young',
-      instruction:'Ajoute les fentes de Young avec d ≈ 0.5 mm.',
-      hint:"Glisse 'Fentes de Young' → règle la séparation à 0.5 mm",
-      validate:{ type:'param-range', componentType:'slit2',
-        param:'separation', min:0.3, max:0.8 },
-      onSuccess:'Fentes correctement paramétrées.',
-      onError:'La séparation d doit être entre 0.3 et 0.8 mm.',
-    },
-    {
-      id:3, title:'Écran détecteur',
-      instruction:'Place un écran et lance la simulation.',
-      hint:"Glisse 'Écran / Détecteur' puis clique ▶ Simuler",
-      validate:{
-        type:'all',
-        conditions:[
-          { type:'component-exists', componentType:'screen' },
-          { type:'simulation-running' },
-        ],
-      },
-      onSuccess:'Montage complet. Observe le profil dans le panneau résultats.',
-      onError:"Il manque l'écran ou la simulation n'est pas lancée.",
-    },
-    {
-      id:4, title:'Modifier λ',
-      instruction:'Change λ à 450 nm (bleu). Observe l\'évolution des franges.',
-      hint:'Sélectionne la source → slider λ dans le panneau propriétés',
-      validate:{ type:'param-range', componentType:'source',
-        param:'wavelength', min:430, max:470 },
-      onSuccess:'Les franges se resserrent avec λ plus court. Normal !',
-      onError:'Règle λ de la source entre 430 et 470 nm.',
-    },
-  ],
-  finalAssessment:{
-    question:'Pour i = 1.2 mm, D = 300 mm, d = 0.5 mm, calcule λ en nm.',
-    type:'numeric', answer:2000, tolerance:100, unit:'nm',
-    hint:'λ = i·d/D = 1.2 × 0.5 / 300 mm = 0.002 mm = 2000 nm',
-  },
-})
-
-// ─── TP Interférences + Diffraction combinés ──────────────────────
-plugin.addTemplate({
-  id:          'tp-interference-diffraction',
-  title:       'TP — Interférences et diffraction',
-  description: 'Fentes de Young + réseau en série. Observer la modulation du profil.',
-  level:       'avancé',
-  tags:        ['Young','réseau','diffraction','interférences','combiné'],
-  certified:   true,
-  components: [
-    {
-      id:'src-1', type:'source', x:60, y:220,
-      params:{
-        wavelength:589, intensity:1.0,
-        sourceType:'spectral_lamp', lampElement:'sodium',
-        coherence:'high',
-      },
-    },
-    {
-      id:'slit-1', type:'slit2', x:240, y:220,
-      params:{ separation:0.5, slitWidth:0.1, screenDistance:300 },
-    },
-    {
-      id:'grat-1', type:'grating', x:400, y:220,
-      params:{ spacing:600, maxOrder:3 },
-    },
-    {
-      id:'screen-1', type:'screen', x:580, y:220,
-      params:{ height:180, sensitivity:1.0, detectorType:'CCD' },
-    },
-  ],
-})
+// Les TP guidés de Young et de Malus sont dans src/experience/tp/.
 
 // ─── TP Loi de Malus ──────────────────────────────────────────────
 plugin.addTemplate({
@@ -319,7 +191,7 @@ plugin.addTemplate({
       params:{
         wavelength:550, intensity:2.0,
         sourceType:'parallel',
-        coherence:'high', polarization:'linear',
+        coherence:'high', polarization:'none',
         beamDiameter:40,
       },
     },
@@ -356,36 +228,3 @@ plugin.addI18n('en', {
 
 export default plugin
 
-// ─── Fonctions physiques ──────────────────────────────────────────
-
-function computeYoung({ wl, d, a, D, steps = 400 }) {
-  const lambda = wl  * 1e-6  // nm → mm
-  const points = []
-  const halfH  = 10           // mm
-
-  for (let i = 0; i <= steps; i++) {
-    const y    = -halfH + (i / steps) * halfH * 2
-    const sinT = y / Math.sqrt(y*y + D*D)
-    const beta  = Math.PI * a * sinT / lambda
-    const delta = Math.PI * d * sinT / lambda
-    const diff  = beta === 0 ? 1 : Math.pow(Math.sin(beta) / beta, 2)
-    const inter = Math.pow(Math.cos(delta), 2)
-    points.push({ y, I: diff * inter })
-  }
-  return points
-}
-
-function computeGratingMaxima(wl_nm, d_nm, maxOrder) {
-  const lambda = wl_nm
-  const maxima = []
-  for (let m = -maxOrder; m <= maxOrder; m++) {
-    const sinT = m * lambda / d_nm
-    if (Math.abs(sinT) <= 1) {
-      maxima.push({
-        order: m,
-        angle: Math.asin(sinT) * 180 / Math.PI,
-      })
-    }
-  }
-  return maxima
-}

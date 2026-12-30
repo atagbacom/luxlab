@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ComponentDef, ExperienceDef, TemplateDef } from '../../types'
+import { TP_OPTIQUE } from '../../experience/tp'
 
 // ─── Registry singleton (côté JS) ────────────────────────────────
 // Charge tous les plugins officiels au démarrage et expose
@@ -214,7 +215,7 @@ interface RegistryState {
 export function useRegistry(): RegistryState {
     const [state, setState] = useState<RegistryState>({
         componentDefs: BUILTIN_COMPONENTS,
-        experiences: [],
+        experiences: TP_OPTIQUE,
         templates: [],
         loaded: false,
     })
@@ -256,7 +257,7 @@ export function useRegistry(): RegistryState {
                     componentDefs: extraComponents.length > 0
                         ? mergeComponents(BUILTIN_COMPONENTS, extraComponents)
                         : BUILTIN_COMPONENTS,
-                    experiences: extraExperiences,
+                    experiences: [...TP_OPTIQUE, ...extraExperiences],
                     templates: extraTemplates,
                     loaded: true,
                 })

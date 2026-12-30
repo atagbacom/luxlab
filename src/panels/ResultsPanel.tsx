@@ -8,6 +8,9 @@ interface ResultsPanelProps {
     components: Array<{ type: string; params: Record<string, unknown> }>
     results: Record<string, unknown>
     isRunning: boolean
+    fullWidth?: boolean
+    // En TP, l'élève mesure lui-même l'interfrange sur le profil.
+    hideInterfrange?: boolean
 }
 
 // ─── Formatage valeur + unité physique ────────────────────────────
@@ -49,8 +52,10 @@ const Section: React.FC<{
     title: string
     children: React.ReactNode
     defaultOpen?: boolean
-}> = ({ title, children, defaultOpen = true }) => {
+    bare?: boolean
+}> = ({ title, children, defaultOpen = true, bare = false }) => {
     const [open, setOpen] = React.useState(defaultOpen)
+    if (bare) return <>{children}</>
     return (
         <div style={styles.section}>
             <button style={styles.sectionHeader} onClick={() => setOpen(!open)}>
@@ -70,8 +75,10 @@ const Section: React.FC<{
 
 // ─── Panel principal ──────────────────────────────────────────────
 export const ResultsPanel: React.FC<ResultsPanelProps> = ({
-    components, results, isRunning,
+    components, results, isRunning, fullWidth = false, hideInterfrange = false,
 }) => {
+    const panel = fullWidth ? { ...styles.panel, width: '100%', borderLeft: 'none' } : styles.panel
+    const compact = fullWidth && hideInterfrange
     const { measurements } = useMeasureStore()
 
     // ── Onglets ──────────────────────────────────────────────────
@@ -87,7 +94,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
     const durationMs = results?.durationMs as number | undefined
 
     // ── Détection du domaine actif ────────────────────────────────
-    const hasWave = !!(wave?.youngProfile || wave?.gratingMaxima || wave?.malusSteps)
+    const hasWave = !!(wave?.youngProfile || wave?.gratingMaxima || wave?.malusFinal !== undefined)
     const hasNuclear = !!nuclear
     const hasQuantum = !!quantum
     const hasSpectro = !!spectro
@@ -103,7 +110,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
 
     if (!isRunning && !Object.keys(results ?? {}).length) {
         return (
-            <aside style={styles.panel}>
+            <aside style={panel}>
                 <div style={styles.emptyState}>
                     <svg width="32" height="32" viewBox="0 0 32 32" fill="none" opacity={0.3}>
                         <circle cx="16" cy="16" r="12" stroke="currentColor" strokeWidth="1.5" />
@@ -120,7 +127,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
     }
 
     return (
-        <aside style={styles.panel}>
+        <aside style={panel}>
             {/* Tabs */}
             <div style={styles.tabs}>
                 {[
@@ -145,7 +152,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                     <div style={styles.scrollArea}>
 
                         {/* Performance */}
-                        {durationMs !== undefined && (
+                        {durationMs !== undefined && !compact && (
                             <div style={styles.perfBadge}>
                                 Calculé en {durationMs.toFixed(1)} ms
                             </div>
@@ -165,7 +172,7 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                                             unit=""
                                             hint="m = -d_image / d_objet"
                                         />
-                                        <ResultRow label="Position x" value={img.x} unit="px" />
+                                        <ResultRow label="Distance lentille-image" value={img.distance} unit="mm" hint="1/OA' − 1/OA = 1/f'" />
                                     </div>
                                 ))}
                             </Section>
@@ -173,18 +180,22 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
 
                         {/* Optique ondulatoire */}
                         {hasWave && (
-                            <Section title="Optique ondulatoire">
+                            <Section title="Optique ondulatoire" bare={compact}>
                                 {Boolean(wave?.youngProfile) && (
                                     <>
-                                        <ResultRow
-                                            label="Interfrange"
-                                            value={wave.interfrange}
-                                            unit="mm"
-                                            hint="i = λD/d"
-                                        />
+                                        {!hideInterfrange && Boolean(wave.interfrange) && (
+                                            <ResultRow
+                                                label="Interfrange"
+                                                value={wave.interfrange}
+                                                unit="mm"
+                                                hint="i = λD/d"
+                                            />
+                                        )}
                                         <YoungIntensityChart
                                             profile={wave.youngProfile as { y: number; I: number }[]}
-                                            interfrange={wave.interfrange as number}
+                                            interfrange={hideInterfrange ? undefined : wave.interfrange as number}
+                                            showCursors={Boolean(wave.interfrange)}
+                                            compact={compact}
                                             wavelength={
                                                 sourceLens.source
                                                     ? Number((sourceLens.source.params as Record<string, unknown>).wavelength ?? 550)
@@ -214,10 +225,10 @@ export const ResultsPanel: React.FC<ResultsPanelProps> = ({
                                 {wave?.malusFinal !== undefined && (
                                     <>
                                         <ResultRow
-                                            label="Transmittance"
+                                            label="Intensité transmise I/I₁"
                                             value={wave.malusFinal}
                                             unit=""
-                                            hint="I = I₀·cos²(θ)"
+                                            hint="I = I₁·cos²(θ)"
                                         />
                                         <ResultRow
                                             label="Angle relatif"

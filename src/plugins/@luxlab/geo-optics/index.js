@@ -323,50 +323,7 @@ plugin.addTemplate({
   ],
 })
 
-plugin.addExperience({
-  id:'exp-conjugate', title:"Relation conjuguée d'une lentille",
-  description:"Vérifier la relation 1/OA' − 1/OA = 1/f' expérimentalement.",
-  estimatedDuration:'60min',
-  objectives:[
-    "Vérifier la relation de conjugaison",
-    "Mesurer la distance focale d'une lentille",
-    "Tracer le graphe 1/OA' = f(1/OA)",
-  ],
-  theory:"La relation de conjugaison d'une lentille mince est : 1/OA' − 1/OA = 1/f'.\nO est le centre optique, A l'objet, A' l'image.",
-  initialState:{ components:[], settings:{} },
-  steps:[
-    {
-      id:1, title:'Placer une source lumineuse',
-      instruction:'Place une source lumineuse sur le canvas.',
-      hint:"Glisse 'Source lumineuse' depuis la sidebar",
-      validate:{ type:'component-exists', componentType:'source' },
-      onSuccess:'Source placée.', onError:'Ajoute une source lumineuse depuis la sidebar.',
-    },
-    {
-      id:2, title:'Ajouter une lentille convergente',
-      instruction:'Ajoute une lentille avec f > 0 (convergente).',
-      hint:"Glisse 'Lentille mince' — vérifie que f > 0 dans le panneau propriétés",
-      validate:{ type:'param-range', componentType:'lens', param:'focalLength', min:1, max:500 },
-      onSuccess:'Lentille convergente placée.', onError:'La lentille doit avoir f > 0.',
-    },
-    {
-      id:3, title:'Placer un écran et simuler',
-      instruction:"Place un écran à droite de la lentille et lance la simulation.",
-      hint:"Clique sur ▶ Simuler après avoir placé l'écran",
-      validate:{ type:'all', conditions:[
-        { type:'component-exists', componentType:'screen' },
-        { type:'simulation-running' },
-      ]},
-      onSuccess:"Montage complet. Observe les images conjuguées dans le panneau résultats.",
-      onError:"Il manque l'écran ou la simulation n'est pas lancée.",
-    },
-  ],
-  finalAssessment:{
-    question:"Pour f = 50 mm et OA = −200 mm, calcule OA' en mm.",
-    type:'numeric', answer:66.7, tolerance:2.0, unit:'mm',
-    hint:"Utilise 1/OA' = 1/f' + 1/OA",
-  },
-})
+// Le TP guidé de la lentille est dans src/experience/tp/.
 
 plugin.addExperience({
   id:               'exp-fibre-optique',
@@ -388,7 +345,7 @@ plugin.addExperience({
       id:1, title:'Source fibre',
       instruction:'Glisse une source de type "fiber_output" sur le canvas.',
       hint:"Glisse 'Source lumineuse' → sourceType = 'fiber_output'",
-      validate:{ type:'component-exists', componentType:'source' },
+      validate:{ type:'param-equals', componentType:'source', param:'sourceType', value:'fiber_output' },
       onSuccess:'Source fibre placée.',
       onError:'Ajoute une source lumineuse avec type fiber_output.',
     },

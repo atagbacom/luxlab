@@ -21,7 +21,9 @@ import type {
   ValidationRule,
   ValidationContext,
   FinalAssessment,
+  StepAnswer,
 } from '../types'
+import { checkAnswer } from './answers'
 
 // ─── Évaluation récursive d'une règle ──────────────────────────────
 
@@ -134,9 +136,14 @@ export class ExperienceEngine {
       return { valid: false, message: 'Aucune étape active.' }
     }
 
-    const valid = validateStep(step, ctx)
+    const montageOk = validateStep(step, ctx)
+    const answer = step.question
+      ? checkAnswer(step.question, this.progress.answers?.[step.id], ctx)
+      : { valid: true, message: '' }
+    const valid = montageOk && answer.valid
     this.progress.stepResults[step.id] = valid
 
+    if (montageOk && !answer.valid) return { valid, message: answer.message }
     return {
       valid,
       message: valid ? step.onSuccess : step.onError,
@@ -153,6 +160,11 @@ export class ExperienceEngine {
     const check = this.checkCurrentStep(ctx)
 
     if (!check.valid) {
+      const step = this.currentStep
+      if (step) {
+        const failed = this.progress.failedAttempts ??= {}
+        failed[step.id] = (failed[step.id] ?? 0) + 1
+      }
       return { advanced: false, message: check.message, completed: false }
     }
 
@@ -167,6 +179,12 @@ export class ExperienceEngine {
 
     this.progress.currentStepIndex += 1
     return { advanced: true, message: check.message, completed: false }
+  }
+
+  // ── Enregistrer la réponse de l'élève à l'étape courante ────────
+
+  setAnswer(stepId: number, answer: StepAnswer): void {
+    this.progress.answers = { ...this.progress.answers, [stepId]: answer }
   }
 
   // ── Revenir à l'étape précédente ────────────────────────────────

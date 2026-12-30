@@ -77,6 +77,7 @@ export interface ConjugateImage {
     magnification: number
     real: boolean
     fromLens: string
+    distance: number        // OA' : lentille → image (mm)
 }
 
 // ─── Résultats ondulatoires ───────────────────────────────────────

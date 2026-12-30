@@ -122,7 +122,8 @@ const ParamSlider: React.FC<{
 const InlineFormula: React.FC<{
   type: string
   params: Record<string, unknown>
-}> = ({ type, params }) => {
+  wavelength: number
+}> = ({ type, params, wavelength }) => {
   const hint = useMemo(() => {
     switch (type) {
       case 'lens': {
@@ -131,10 +132,9 @@ const InlineFormula: React.FC<{
       }
       case 'slit2': {
         const d = Number(params.separation ?? 0.5)
-        const wl = 550  // valeur typique si pas de source
         const D = Number(params.screenDistance ?? 300)
-        const i = (wl * 1e-6 * D / d).toFixed(3)
-        return { formula: 'i = λD/d', note: `≈ ${i} mm (λ=550nm)` }
+        const i = (wavelength * 1e-6 * D / d).toFixed(3)
+        return { formula: 'i = λD/d', note: `≈ ${i} mm (λ = ${wavelength} nm)` }
       }
       case 'polarizer': {
         const a = Number(params.angle ?? 0)
@@ -152,7 +152,7 @@ const InlineFormula: React.FC<{
       default:
         return null
     }
-  }, [type, params])
+  }, [type, params, wavelength])
 
   if (!hint) return null
 
@@ -168,9 +168,11 @@ const InlineFormula: React.FC<{
 
 interface PropsPanelProps {
   componentDefs: ComponentDef[]
+  fullWidth?: boolean
 }
 
-export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs }) => {
+export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs, fullWidth = false }) => {
+  const panel = fullWidth ? { ...styles.panel, width: '100%', borderLeft: 'none' } : styles.panel
   const { components, selectedId, updateComponent, removeComponent } = useSimStore()
 
   const selected = useMemo(
@@ -185,15 +187,29 @@ export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs }) => {
 
   const color = selected ? (TYPE_COLORS[selected.type] ?? '#888780') : '#888780'
 
+  // La distance fentes-écran est celle du montage : la régler déplace
+  // l'écran, pour que le curseur et le dessin disent la même chose.
+  const screen = selected?.type === 'slit2'
+    ? components.filter(c => c.type === 'screen' && c.x > selected.x).sort((a, b) => a.x - b.x)[0]
+    : undefined
+  const params = selected && screen
+    ? { ...selected.params, screenDistance: Math.round(screen.x - selected.x) }
+    : selected?.params ?? {}
+  const wavelength = Number(components.find(c => c.type === 'source')?.params.wavelength ?? 550)
+
   const handleChange = (key: string, value: unknown) => {
     if (!selectedId) return
+    if (key === 'screenDistance' && selected && screen) {
+      updateComponent(screen.id, { x: selected.x + Number(value) })
+      return
+    }
     updateComponent(selectedId, { params: { [key]: value } })
   }
 
   // ── Rien de sélectionné ──────────────────────────────────────
   if (!selected || !def) {
     return (
-      <aside style={styles.panel}>
+      <aside style={panel}>
         <div style={styles.empty}>
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" opacity={0.3}>
             <rect x="3" y="3" width="18" height="18" rx="3"
@@ -212,7 +228,7 @@ export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs }) => {
   }
 
   return (
-    <aside style={styles.panel}>
+    <aside style={panel}>
       {/* En-tête */}
       <div style={{ ...styles.header, borderColor: color + '40' }}>
         <div style={{ ...styles.typeTag, background: color + '20', color }}>
@@ -233,7 +249,7 @@ export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs }) => {
       </div>
 
       {/* Formule contextuelle */}
-      <InlineFormula type={selected.type} params={selected.params} />
+      <InlineFormula type={selected.type} params={params} wavelength={wavelength} />
 
       {/* Position */}
       <div style={styles.section}>
@@ -269,7 +285,7 @@ export const PropsPanel: React.FC<PropsPanelProps> = ({ componentDefs }) => {
               <ParamSlider
                 key={param.key}
                 param={param}
-                value={selected.params[param.key] ?? param.min ?? 0}
+                value={params[param.key] ?? param.min ?? 0}
                 onChange={handleChange}
               />
             ))}

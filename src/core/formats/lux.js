@@ -8,6 +8,10 @@ const LUX_VERSION = '1.0'
 
 // ─── Hash SHA-256 ─────────────────────────────────────────────────
 
+// crypto.subtle n'existe pas en http sur le Wi-Fi d'une classe : le fichier
+// est alors enregistré sans empreinte, et relu sans la vérifier.
+const canHash = () => Boolean(globalThis.crypto?.subtle)
+
 async function sha256(str) {
   const buf    = new TextEncoder().encode(str)
   const digest = await crypto.subtle.digest('SHA-256', buf)
@@ -61,7 +65,7 @@ export async function serializeLux(state, meta = {}) {
 
   // Calculer le hash sur le contenu sans le champ hash lui-même
   const forHash = JSON.stringify({ ...doc, meta: { ...doc.meta, hash:'' } })
-  doc.meta.hash = 'sha256:' + await sha256(forHash)
+  if (canHash()) doc.meta.hash = 'sha256:' + await sha256(forHash)
 
   return doc
 }
@@ -148,7 +152,7 @@ export async function loadLux(file) {
         const migrated = migrate(doc)
 
         // Vérification du hash (warning seulement)
-        if (migrated.meta?.hash) {
+        if (migrated.meta?.hash && canHash()) {
           const forHash  = JSON.stringify({
             ...migrated,
             meta: { ...migrated.meta, hash:'' }

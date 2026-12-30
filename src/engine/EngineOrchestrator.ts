@@ -4,7 +4,7 @@
 
 import { propagateField } from './FieldPropagator'
 import { bridge } from './UnifiedBridge'
-import type { CoupledSimResult, FieldProfile1D, EMResults } from './types'
+import type { ConjugateImage, CoupledSimResult, FieldProfile1D, EMResults } from './types'
 import type { PhysicsDomain } from '../types'
 
 // ─── Détection des domaines physiques ────────────────────────────
@@ -87,6 +87,35 @@ function emptyResult(): CoupledSimResult {
     durationMs: 0,
     pipelineStages: [],
   }
+}
+
+// ─── Images conjuguées ────────────────────────────────────────────
+// 1/OA' − 1/OA = 1/f'. Un faisceau parallèle équivaut à un objet à
+// l'infini : son image est au foyer, sans grossissement défini.
+
+const COLLIMATED = new Set(['parallel', 'gaussian', 'laser'])
+
+export function conjugateImages(
+  components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>
+): ConjugateImage[] {
+  const images: ConjugateImage[] = []
+  for (const source of components.filter(c => c.type === 'source')) {
+    let atInfinity = COLLIMATED.has(String(source.params.sourceType ?? 'parallel'))
+    let object = { x: source.x, y: source.y }
+    const lenses = components.filter(c => c.type === 'lens' && c.x > source.x).sort((a, b) => a.x - b.x)
+    for (const lens of lenses) {
+      const f = Number(lens.params.focalLength ?? 50)
+      const p = lens.x - object.x
+      if (!atInfinity && Math.abs(p - f) < 1e-9) { atInfinity = true; continue }
+      const distance = atInfinity ? f : (p * f) / (p - f)
+      const magnification = atInfinity ? NaN : -distance / p
+      const y = atInfinity ? lens.y : lens.y + magnification * (object.y - lens.y)
+      object = { x: lens.x + distance, y }
+      images.push({ ...object, magnification, real: distance > 0, fromLens: lens.id, distance })
+      atInfinity = false
+    }
+  }
+  return images
 }
 
 // ─── Orchestrateur ────────────────────────────────────────────────
@@ -177,6 +206,7 @@ export class EngineOrchestrator {
     result: CoupledSimResult
   ) {
     result.rays = []
+    result.images = conjugateImages(components)
     // Générer des rayons de démonstration immédiatement (fallback visuel)
     // pendant que le WASM se charge ou si il échoue
     this.#generateDemoRays(components, result)
@@ -193,7 +223,6 @@ export class EngineOrchestrator {
         if (geoResult?.rays?.length > 0) {
           result.rays = geoResult.rays
           result.intersections = geoResult.intersections ?? []
-          result.images = geoResult.images ?? []
         }
       } catch (err) {
         console.warn('[Orchestrator] Ray tracer WASM échoué:', (err as Error).message)
@@ -218,7 +247,6 @@ export class EngineOrchestrator {
         if (jsResult?.rays?.length > 0) {
           result.rays = jsResult.rays
           result.intersections = jsResult.intersections ?? []
-          result.images = jsResult.images ?? []
         }
       } catch (err) {
         console.warn('[Orchestrator] Fallback JS échoué:', (err as Error).message)

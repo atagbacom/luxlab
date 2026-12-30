@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, ReferenceLine, Area, AreaChart,
@@ -41,18 +41,39 @@ const ChartTooltip: React.FC<{
 // I(y) — Profil d'intensité de Young
 // ═══════════════════════════════════════════════════════════════
 
+// Marges du tracé dans la carte, en pixels (axe vertical de 60 moins 16).
+const PLOT = { left: 44, right: 8 }
+
 interface YoungChartProps {
   profile:     { y: number; I: number }[]
   interfrange?: number
   wavelength?: number
+  showCursors?: boolean
+  /** Sur téléphone pendant un TP : l'essentiel tient au-dessus de la fiche. */
+  compact?: boolean
 }
 
 export const YoungIntensityChart: React.FC<YoungChartProps> = ({
-  profile, interfrange, wavelength,
+  profile, interfrange, wavelength, showCursors = false, compact = false,
 }) => {
+  // Positions en fraction de la fenêtre : elles gardent un sens quand
+  // l'échelle change avec le montage.
+  const [cursors, setCursors] = useState<[number, number]>([0.4, 0.6])
   if (!profile?.length) return <EmptyChart label="Aucun profil de Young disponible" />
 
   const data = profile.map((p) => ({ y: p.y, I: p.I }))
+  const lo = data[0].y
+  const span = data[data.length - 1].y - lo
+  const at = (f: number) => data[Math.round(f * (data.length - 1))].y
+  const [y1, y2] = [at(cursors[0]), at(cursors[1])]
+
+  // Le doigt déplace le curseur le plus proche, directement sur le graphe.
+  const drag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!showCursors || (e.type === 'pointermove' && !e.buttons)) return
+    const box = e.currentTarget.getBoundingClientRect()
+    const f = Math.min(1, Math.max(0, (e.clientX - box.left - PLOT.left) / (box.width - PLOT.left - PLOT.right)))
+    setCursors((c) => (Math.abs(f - c[0]) < Math.abs(f - c[1]) ? [f, c[1]] : [c[0], f]))
+  }
 
   // Couleur de la ligne selon λ (approximation simple)
   const lineColor = wavelength
@@ -61,8 +82,14 @@ export const YoungIntensityChart: React.FC<YoungChartProps> = ({
 
   return (
     <div style={styles.chartWrap}>
-      <div style={styles.chartTitle}>Profil d'intensité I(y)</div>
-      <ResponsiveContainer width="100%" height={180}>
+      {!compact && <div style={styles.chartTitle}>Profil d'intensité I(y)</div>}
+      {showCursors && (
+        <div style={{ fontSize: '13px', textAlign: 'center', color: 'var(--text-primary)', paddingBottom: '4px' }}>
+          Écart entre les curseurs : <strong>{Math.abs(y2 - y1).toFixed(3).replace('.', ',')} mm</strong>
+        </div>
+      )}
+      <div onPointerDown={drag} onPointerMove={drag} style={{ touchAction: 'pan-y', cursor: showCursors ? 'ew-resize' : undefined }}>
+      <ResponsiveContainer width="100%" height={compact ? 120 : 180}>
         <AreaChart data={data} margin={{ top: 4, right: 8, left: -16, bottom: 0 }}>
           <defs>
             <linearGradient id="youngGradient" x1="0" y1="0" x2="0" y2="1">
@@ -73,6 +100,8 @@ export const YoungIntensityChart: React.FC<YoungChartProps> = ({
           <CartesianGrid strokeDasharray="2 4" stroke={CHART_COLORS.grid} />
           <XAxis
             dataKey="y"
+            type="number"
+            domain={[lo, lo + span]}
             tick={{ fontSize: 10, fill: CHART_COLORS.axis }}
             tickFormatter={(v) => v.toFixed(1)}
             label={{ value: 'y (mm)', position: 'insideBottom', offset: -2, fontSize: 10, fill: CHART_COLORS.axis }}
@@ -88,9 +117,28 @@ export const YoungIntensityChart: React.FC<YoungChartProps> = ({
             stroke={lineColor}
             strokeWidth={1.5}
             fill="url(#youngGradient)"
+            isAnimationActive={false}
           />
+          {showCursors && <ReferenceLine x={y1} stroke={CHART_COLORS.accent} strokeWidth={1.5} />}
+          {showCursors && <ReferenceLine x={y2} stroke="#e6a84a" strokeWidth={1.5} />}
         </AreaChart>
       </ResponsiveContainer>
+      </div>
+      {showCursors && (
+        <div style={{ display: 'grid', gap: '6px', padding: '6px 0' }}>
+          {([0, 1] as const).map((k) => (
+            <input
+              key={k} type="range" min={0} max={1} step={1 / (data.length - 1)} value={cursors[k]}
+              aria-label={`Curseur ${k + 1}`}
+              onChange={(e) => {
+                const v = Number(e.target.value)
+                setCursors((c) => (k === 0 ? [v, c[1]] : [c[0], v]))
+              }}
+              style={{ width: '100%', height: '28px', accentColor: k === 0 ? CHART_COLORS.accent : '#e6a84a' }}
+            />
+          ))}
+        </div>
+      )}
       {interfrange && (
         <div style={styles.chartCaption}>
           Interfrange mesurée : <strong>{(interfrange * 1000).toFixed(1)} µm</strong>

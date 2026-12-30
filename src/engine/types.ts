@@ -15,6 +15,7 @@ export interface FieldProfile1D {
     yMax: number        // mm
     wavelength: number        // nm
     planeX: number        // position x canvas (px)
+    planeY?: number       // position y de l'écran sur le canvas (px)
     _interfrange?: number       // mm — annoté par FieldPropagator
 }
 
@@ -30,6 +31,7 @@ export type PipelineElementType =
     | 'filter'
     | 'mirror'
     | 'screen'
+    | 'blocker'
 
 export interface PipelineElement {
     type: PipelineElementType
@@ -93,8 +95,10 @@ export interface WaveResultsV2 {
     youngProfile?: YoungProfile[]
     interfrange?: number           // mm
     gratingMaxima?: GratingMaximum[]
-    malusFinal?: number           // transmittance 0-1
+    malusFinal?: number           // I/I₁ après le premier polariseur
     malusAngle?: number           // degrés
+    transmission?: number         // intensité totale transmise par les polariseurs
+    viewHalf?: number             // demi-hauteur observée sur l'écran (mm)
     michelsonProfile?: { path_diff: number; intensity: number; coherence: number }[]
     screenX?: number
     screenY?: number

@@ -118,57 +118,17 @@ export class EngineOrchestrator {
         x: 0,
         physicsNote: 'FieldPropagator — couplage géo+onde Fresnel paraxial',
       })
+
+      // Sans fentes, le trajet des rayons reste celui de l'optique
+      // géométrique (lentilles, miroirs), polariseurs et réseau compris.
+      if (!components.some(c => c.type === 'slit2')) {
+        await this.#traceGeometry(components, options, result)
+      }
     }
 
     // ── Géo seul → tracé de rayons WASM ─────────────────────────
     else if (domains.hasGeo && !domains.hasWave) {
-      // Générer des rayons de démonstration immédiatement (fallback visuel)
-      // pendant que le WASM se charge ou si il échoue
-      this.#generateDemoRays(components, result)
-
-      // Puis tenter le vrai tracé WASM
-      if (bridge.isReady) {
-        try {
-          const geoResult = await bridge.runSimulation(components, {
-            numRays: options.numRays ?? 7,
-            rayLength: options.canvasWidth ?? 1200,
-            aberrations: options.fidelity === 'precise' || options.fidelity === 'max',
-          }) as CoupledSimResult
-
-          if (geoResult?.rays?.length > 0) {
-            result.rays = geoResult.rays
-            result.intersections = geoResult.intersections ?? []
-            result.images = geoResult.images ?? []
-          }
-        } catch (err) {
-          console.warn('[Orchestrator] Ray tracer WASM échoué:', (err as Error).message)
-          // Les rayons de démo restent affichés
-        }
-      } else {
-        // WASM pas prêt (ou fallback permanent, ex. SharedArrayBuffer
-        // absent) — vrai tracé de rayons en JS plutôt que les rayons
-        // de démo seuls. FIX : avant, rien ne remplaçait la démo tant
-        // que le WASM restait indisponible.
-        // Import dynamique : garde geo-optics/index.js dans son propre
-        // chunk code-splitté (déjà importé dynamiquement par
-        // useRegistry.ts) — un import statique en tête de fichier
-        // l'aurait forcé dans le bundle principal pour tout le monde.
-        try {
-          // @ts-expect-error — module JS historique, pas encore typé
-          const { runGeoJS } = await import('../plugins/@luxlab/geo-optics/index.js')
-          const jsResult = runGeoJS(components, {
-            numRays: options.numRays ?? 7,
-            scale,
-          }) as CoupledSimResult
-          if (jsResult?.rays?.length > 0) {
-            result.rays = jsResult.rays
-            result.intersections = jsResult.intersections ?? []
-            result.images = jsResult.images ?? []
-          }
-        } catch (err) {
-          console.warn('[Orchestrator] Fallback JS échoué:', (err as Error).message)
-        }
-      }
+      await this.#traceGeometry(components, options, result)
     }
 
     // ── Onde seule → FieldPropagator ─────────────────────────────
@@ -208,6 +168,62 @@ export class EngineOrchestrator {
 
     result.durationMs = performance.now() - t0
     return result
+  }
+
+  // ─── Tracé de rayons géométrique (WASM, sinon JavaScript) ────────
+  async #traceGeometry(
+    components: Array<{ id: string; type: string; x: number; y: number; params: Record<string, unknown> }>,
+    options: OrchestratorOptions,
+    result: CoupledSimResult
+  ) {
+    result.rays = []
+    // Générer des rayons de démonstration immédiatement (fallback visuel)
+    // pendant que le WASM se charge ou si il échoue
+    this.#generateDemoRays(components, result)
+
+    // Puis tenter le vrai tracé WASM
+    if (bridge.isReady) {
+      try {
+        const geoResult = await bridge.runSimulation(components, {
+          numRays: options.numRays ?? 7,
+          rayLength: options.canvasWidth ?? 1200,
+          aberrations: options.fidelity === 'precise' || options.fidelity === 'max',
+        }) as CoupledSimResult
+
+        if (geoResult?.rays?.length > 0) {
+          result.rays = geoResult.rays
+          result.intersections = geoResult.intersections ?? []
+          result.images = geoResult.images ?? []
+        }
+      } catch (err) {
+        console.warn('[Orchestrator] Ray tracer WASM échoué:', (err as Error).message)
+        // Les rayons de démo restent affichés
+      }
+    } else {
+      // WASM pas prêt (ou fallback permanent, ex. SharedArrayBuffer
+      // absent) — vrai tracé de rayons en JS plutôt que les rayons
+      // de démo seuls. FIX : avant, rien ne remplaçait la démo tant
+      // que le WASM restait indisponible.
+      // Import dynamique : garde geo-optics/index.js dans son propre
+      // chunk code-splitté (déjà importé dynamiquement par
+      // useRegistry.ts) — un import statique en tête de fichier
+      // l'aurait forcé dans le bundle principal pour tout le monde.
+      try {
+        // @ts-expect-error — module JS historique, pas encore typé
+        const { runGeoJS } = await import('../plugins/@luxlab/geo-optics/index.js')
+        const jsResult = runGeoJS(components, {
+          numRays: options.numRays ?? 7,
+          scale: options.scale ?? 1,
+        }) as CoupledSimResult
+        if (jsResult?.rays?.length > 0) {
+          result.rays = jsResult.rays
+          result.intersections = jsResult.intersections ?? []
+          result.images = jsResult.images ?? []
+        }
+      } catch (err) {
+        console.warn('[Orchestrator] Fallback JS échoué:', (err as Error).message)
+      }
+    }
   }
 
   // ─── Rayons de démonstration (rendu immédiat sans WASM) ──────────

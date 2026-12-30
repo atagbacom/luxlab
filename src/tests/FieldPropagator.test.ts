@@ -96,7 +96,7 @@ describe('FieldPropagator — fentes de Young', () => {
     expect(contrast).toBeGreaterThan(0.2)
   })
 
-  it('calcule une interfrange physiquement plausible', () => {
+  it('calcule l\'interfrange à 2 % près', () => {
     // i = λD/d = 550e-6 mm × 300mm / 0.5mm = 0.33 mm
     const components = [
       makeSource(0, 'parallel', 550),
@@ -105,12 +105,8 @@ describe('FieldPropagator — fentes de Young', () => {
     ]
     const result = propagateField(components, { scale: 1.0 })
 
-    const interfrange = result.waveResults.interfrange
-    if (!interfrange) return   // peut ne pas être détectée selon la résolution
-
-    // Plausible entre 0.1mm et 2mm pour ces paramètres
-    expect(interfrange).toBeGreaterThan(0.05)
-    expect(interfrange).toBeLessThan(5.0)
+    expect(result.waveResults.interfrange).toBeGreaterThan(0.33 * 0.98)
+    expect(result.waveResults.interfrange).toBeLessThan(0.33 * 1.02)
   })
 
   it('produit des franges différentes selon λ', () => {

@@ -4,15 +4,16 @@
  * Usage :
  *   luxlab           → Lance l'app en dev
  *   luxlab build     → Build production
- *   luxlab collab    → Serveur collaboration seul
+ *   luxlab classe    → Serveur de classe sur le réseau local
  *   luxlab --version → Affiche la version
  */
 
-const { execSync, spawn } = require('child_process')
-const path  = require('path')
-const fs    = require('fs')
+import { spawn } from 'node:child_process'
+import path from 'node:path'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 
-const rootDir = path.resolve(__dirname, '..')
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pkg     = JSON.parse(fs.readFileSync(path.join(rootDir,'package.json'),'utf8'))
 
 const args    = process.argv.slice(2)
@@ -34,7 +35,7 @@ if (cmd === '--help' || cmd === '-h') {
   console.log(`\n${c.bold('LuxLab')} ${c.dim('v'+pkg.version)}`)
   console.log(`\n  ${c.cyan('luxlab')}         Lancer en développement`)
   console.log(`  ${c.cyan('luxlab build')}   Build production`)
-  console.log(`  ${c.cyan('luxlab collab')}  Serveur collaboration seul`)
+  console.log(`  ${c.cyan('luxlab classe')}  Serveur de classe sur le réseau local`)
   console.log(`  ${c.cyan('luxlab preview')} Preview du build prod\n`)
   process.exit(0)
 }
@@ -44,7 +45,7 @@ console.log(`\n${c.bold(c.cyan('◉ LuxLab'))} ${c.dim('v'+pkg.version)}\n`)
 
 const scripts = {
   build:   'npm run build',
-  collab:  'npm run collab',
+  classe:  'npm run classe',
   preview: 'npm run preview',
   default: 'npm run dev',
 }
@@ -54,7 +55,7 @@ const script = scripts[cmd] || scripts.default
 console.log(c.dim(`→ ${script}\n`))
 
 const child = spawn('npm', ['run', cmd === 'build' ? 'build'
-  : cmd === 'collab' ? 'collab'
+  : cmd === 'classe' ? 'classe'
   : cmd === 'preview' ? 'preview'
   : 'dev'],
   { cwd:rootDir, stdio:'inherit', shell:true }

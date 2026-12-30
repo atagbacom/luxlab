@@ -1,237 +1,107 @@
 // ─── collabP2P.ts ────────────────────────────────────────────────
-// Remplace collabSession.js (y-websocket) de la v1.
-//
-// FIX v1 critique : y-websocket nécessite un serveur permanent
-// (`npx y-websocket-server --port 4444`) absent de Vercel et non
-// documenté pour un déploiement intranet. Le fallback silencieux
-// créait une fausse impression de collaboration fonctionnelle.
-//
-// y-webrtc établit une connexion P2P directe entre navigateurs via
-// WebRTC. Un serveur de signaling public (gratuit, partagé) sert
-// uniquement à l'établissement initial de la connexion — aucune
-// donnée de simulation ne transite par lui après la négociation.
-// Fonctionne sur réseau local (LAN UNSTIM) sans accès internet pour
-// le signaling si un serveur de signaling local est configuré.
+// Plusieurs élèves sur le même banc. Les données passent directement
+// d'un navigateur à l'autre (WebRTC) ; le serveur de classe ne sert qu'à
+// les mettre en relation. Les serveurs publics de y-webrtc ne répondent
+// plus : ils ne sont plus utilisés.
 
+import { create } from 'zustand'
 import * as Y from 'yjs'
 import { WebrtcProvider } from 'y-webrtc'
+import { useSimStore, type SimComponent } from '../store/useSimStore'
 
-// ─── Configuration ────────────────────────────────────────────────
+export interface Mate { id: number; name: string; color: string }
 
-// Serveurs de signaling publics y-webrtc (gratuits, redondants).
-// Utilisés uniquement pour la négociation WebRTC initiale —
-// aucune donnée applicative n'y transite.
-const DEFAULT_SIGNALING_SERVERS = [
-    'wss://signaling.yjs.dev',
-    'wss://y-webrtc-signaling-eu.herokuapp.com',
-    'wss://y-webrtc-signaling-us.herokuapp.com',
-]
-
-function getSignalingServers(): string[] {
-    const custom = localStorage.getItem('luxlab:signaling-servers')
-    if (custom) {
-        try {
-            return JSON.parse(custom)
-        } catch {
-            // Ignore et utilise les défauts
-        }
-    }
-    return DEFAULT_SIGNALING_SERVERS
+interface CollabState {
+  room: string | null
+  mates: Mate[]          // les autres participants
+  connected: boolean
 }
 
-export function setSignalingServers(servers: string[]) {
-    localStorage.setItem('luxlab:signaling-servers', JSON.stringify(servers))
+export const useCollab = create<CollabState>(() => ({ room: null, mates: [], connected: false }))
+
+const COLORS = ['#5b9bd5', '#7ecb8f', '#e6a84a', '#e05c5c', '#c084fc', '#5bc8e0', '#a8cb5b', '#e6789a']
+const MAX_COMPONENTS = 60
+
+let stop: (() => void) | null = null
+
+export const signalingUrl = () =>
+  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/signaling`
+
+// Rien de ce qui arrive d'un autre navigateur n'est cru sur parole.
+export function cleanComponent(id: string, value: unknown): SimComponent | null {
+  const c = value as Partial<SimComponent> | null
+  if (!c || typeof c !== 'object' || typeof c.type !== 'string' || !/^[a-z0-9-]{1,30}$/.test(c.type)) return null
+  if (!Number.isFinite(c.x) || !Number.isFinite(c.y) || typeof c.params !== 'object' || c.params === null) return null
+  const params = Object.fromEntries(Object.entries(c.params).slice(0, 40).filter(([, v]) =>
+    typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length <= 60)))
+  return { id, type: c.type, x: c.x!, y: c.y!, params }
 }
 
-// ─── Types ─────────────────────────────────────────────────────────
-
-export type CollabStatus = 'offline' | 'connecting' | 'connected' | 'disconnected'
-
-export interface CollabUser {
-    clientId: number
-    name: string
-    color: string
-    cursor: { x: number; y: number; t: number } | null
+// Écrit seulement ce qui a changé : deux élèves peuvent régler deux
+// composants différents au même moment sans s'écraser.
+export function pushChanges(map: Y.Map<unknown>, components: SimComponent[]): void {
+  const keep = new Set(components.map((c) => c.id))
+  for (const id of map.keys()) if (!keep.has(id)) map.delete(id)
+  for (const { id, ...rest } of components) {
+    if (JSON.stringify(map.get(id)) !== JSON.stringify(rest)) map.set(id, structuredClone(rest))
+  }
 }
 
-interface CollabCallbacks {
-    onComponentsChange?: (comps: unknown[]) => void
-    onUsersChange?: (users: CollabUser[]) => void
-    onStatusChange?: (status: CollabStatus) => void
+export function readComponents(map: Y.Map<unknown>): SimComponent[] {
+  return [...map.entries()].slice(0, MAX_COMPONENTS)
+    .map(([id, v]) => cleanComponent(id, v)).filter((c): c is SimComponent => c !== null)
+    .sort((a, b) => a.x - b.x || a.id.localeCompare(b.id))
 }
 
-// ─── État du module ──────────────────────────────────────────────
+export function joinRoom(room: string, name: string, host: boolean): void {
+  leaveRoom()
+  const doc = new Y.Doc()
+  const map = doc.getMap<unknown>('components')
+  const provider = new WebrtcProvider(`luxlab:${room}`, doc, { signaling: [signalingUrl()], maxConns: 12 })
+  let applying = false
+  // Un invité reçoit d'abord le banc de l'hôte ; il n'envoie rien avant.
+  let ready = host
 
-let ydoc: Y.Doc | null = null
-let provider: WebrtcProvider | null = null
-let ycomps: Y.Array<unknown> | null = null
-let callbacks: CollabCallbacks = {}
-
-const CURSOR_COLORS = [
-    '#5b9bd5', '#7ecb8f', '#e6a84a', '#e05c5c',
-    '#c084fc', '#5bc8e0', '#a8cb5b', '#e6789a',
-]
-
-function randomColor(): string {
-    return CURSOR_COLORS[Math.floor(Math.random() * CURSOR_COLORS.length)]
-}
-
-// ─── Rejoindre une session ────────────────────────────────────────
-
-export function joinSession(
-    roomId: string,
-    userName: string,
-    onUpdate: CollabCallbacks
-): { roomId: string; userName: string; color: string; clientId: number } {
-    if (ydoc) leaveSession()
-
-    callbacks = { ...callbacks, ...onUpdate }
-
-    ydoc = new Y.Doc()
-    ycomps = ydoc.getArray('components')
-
-    callbacks.onStatusChange?.('connecting')
-
-    // Préfixe la room pour éviter les collisions avec d'autres apps
-    // utilisant les mêmes serveurs de signaling publics
-    const namespacedRoom = `luxlab-v2:${roomId}`
-
-    try {
-        provider = new WebrtcProvider(namespacedRoom, ydoc, {
-            signaling: getSignalingServers(),
-            // Pas de mot de passe par défaut — la room ID fait office de secret partagé
-            maxConns: 20,
-            filterBcConns: true,
-        })
-
-        provider.on('synced', ({ synced }: { synced: boolean }) => {
-            if (synced) {
-                callbacks.onStatusChange?.('connected')
-            }
-        })
-
-        // y-webrtc n'a pas d'event 'status' uniforme comme y-websocket —
-        // on observe l'état des pairs connectés
-        provider.on('peers', ({ webrtcPeers }: { webrtcPeers: string[] }) => {
-            callbacks.onStatusChange?.(webrtcPeers.length > 0 ? 'connected' : 'connecting')
-        })
-
-    } catch (err) {
-        console.warn('[Collab] Impossible d\'initialiser WebRTC:', err)
-        callbacks.onStatusChange?.('disconnected')
-    }
-
-    // Awareness — présence utilisateur (curseur, nom, couleur)
-    const color = randomColor()
-    const clientId = ydoc.clientID
-
-    if (provider?.awareness) {
-        provider.awareness.setLocalStateField('user', {
-            name: userName,
-            color,
-            cursor: null,
-        })
-
-        provider.awareness.on('change', () => {
-            const users: CollabUser[] = []
-            provider!.awareness.getStates().forEach((state, cid) => {
-                if (state.user && cid !== clientId) {
-                    users.push({ clientId: cid, ...state.user } as CollabUser)
-                }
-            })
-            callbacks.onUsersChange?.(users)
-        })
-    }
-
-    // Synchronisation des composants
-    ycomps.observe(() => {
-        callbacks.onComponentsChange?.(ycomps!.toArray())
+  const pull = (_e: unknown, tr: Y.Transaction) => {
+    if (tr.local) return
+    ready = true
+    applying = true
+    const { selectedId } = useSimStore.getState()
+    const components = readComponents(map)
+    useSimStore.setState({ components, selectedId: components.some((c) => c.id === selectedId) ? selectedId : null })
+    applying = false
+  }
+  const presence = () => {
+    const mates: Mate[] = []
+    provider.awareness.getStates().forEach((state, id) => {
+      const user = state.user as { name?: unknown; color?: unknown } | undefined
+      if (id === doc.clientID || typeof user?.name !== 'string') return
+      const color = COLORS.includes(String(user.color)) ? String(user.color) : COLORS[0]
+      mates.push({ id, name: user.name.slice(0, 40), color })
     })
+    useCollab.setState({ mates, connected: mates.length > 0 })
+  }
 
-    return { roomId, userName, color, clientId }
+  map.observe(pull)
+  provider.awareness.on('change', presence)
+  provider.awareness.setLocalStateField('user', { name: name.trim() || 'Invité', color: COLORS[doc.clientID % COLORS.length] })
+  if (host) doc.transact(() => pushChanges(map, useSimStore.getState().components))
+  const unsubscribe = useSimStore.subscribe((s, prev) => {
+    if (applying || !ready || s.components === prev.components) return
+    doc.transact(() => pushChanges(map, s.components))
+  })
+  useCollab.setState({ room, mates: [], connected: false })
+
+  stop = () => {
+    unsubscribe()
+    provider.awareness.off('change', presence)
+    provider.destroy()
+    doc.destroy()
+    useCollab.setState({ room: null, mates: [], connected: false })
+  }
 }
 
-// ─── Synchroniser les composants ─────────────────────────────────
-
-export function syncComponents(components: unknown[]) {
-    if (!ydoc || !ycomps) return
-    ydoc.transact(() => {
-        ycomps!.delete(0, ycomps!.length)
-        if (components.length > 0) {
-            ycomps!.push(components)
-        }
-    })
-}
-
-// ─── Mettre à jour le curseur ─────────────────────────────────────
-
-export function updateCursor(x: number, y: number) {
-    if (!provider?.awareness) return
-    const current = provider.awareness.getLocalState()
-    provider.awareness.setLocalStateField('user', {
-        ...(current?.user || {}),
-        cursor: { x, y, t: Date.now() },
-    })
-}
-
-// ─── Récupérer les curseurs distants ──────────────────────────────
-// NOUVEAU v2 : expose une API claire pour le rendu des curseurs,
-// qui était présent côté logique en v1 mais jamais rendu visuellement.
-
-export function getRemoteCursors(): Array<{ clientId: number; color: string; x: number; y: number }> {
-    if (!provider?.awareness) return []
-
-    const cursors: Array<{ clientId: number; color: string; x: number; y: number }> = []
-    const localId = ydoc?.clientID
-
-    provider.awareness.getStates().forEach((state, clientId) => {
-        if (clientId === localId) return
-        const user = state.user as CollabUser | undefined
-        if (user?.cursor) {
-            // Ignorer les curseurs trop anciens (> 5s, utilisateur probablement parti)
-            if (Date.now() - user.cursor.t < 5000) {
-                cursors.push({
-                    clientId,
-                    color: user.color,
-                    x: user.cursor.x,
-                    y: user.cursor.y,
-                })
-            }
-        }
-    })
-
-    return cursors
-}
-
-// ─── Quitter la session ───────────────────────────────────────────
-
-export function leaveSession() {
-    try { provider?.destroy() } catch { /* ignore */ }
-    try { ydoc?.destroy() } catch { /* ignore */ }
-    ydoc = null
-    provider = null
-    ycomps = null
-}
-
-// ─── Infos session ────────────────────────────────────────────────
-
-export function getSessionInfo() {
-    if (!provider) return null
-
-    const users: CollabUser[] = []
-    provider.awareness?.getStates().forEach((state, clientId) => {
-        if (state.user) users.push({ clientId, ...state.user } as CollabUser)
-    })
-
-    return {
-        connected: provider.connected,
-        userCount: users.length,
-        users,
-        signalingServers: getSignalingServers(),
-        isP2P: true,   // toujours vrai en v2 — pas de serveur dédié
-    }
-}
-
-export function isInSession(): boolean {
-    return !!provider
+export function leaveRoom(): void {
+  stop?.()
+  stop = null
 }

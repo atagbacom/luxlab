@@ -23,7 +23,7 @@ npm install
 npm run classe
 ```
 
-La commande affiche l'adresse à ouvrir sur les téléphones reliés au même Wi-Fi. Internet n'est pas nécessaire une fois l'installation faite.
+La commande affiche l'adresse à ouvrir sur les postes de la salle informatique ou sur les téléphones, reliés au même réseau. Là où le téléphone est interdit à l'école, l'élève peut faire le TP chez lui et rendre son code de résultat. Internet n'est pas nécessaire une fois l'installation faite.
 
 1. L'enseignant ouvre **Classe → Enseignant**, crée sa classe et donne le code de 5 lettres.
 2. Les élèves ouvrent **Classe → Élève** et entrent leur prénom et le code.

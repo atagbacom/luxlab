@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { useSimStore } from '../store/useSimStore'
+import { useAppStore } from '../store/useAppStore'
 import type { TemplateDef } from '../types'
 
 // ─── Galerie de templates ──────────────────────────────────────────
@@ -8,6 +9,10 @@ import type { TemplateDef } from '../types'
 // depuis toujours. useRegistry() les expose maintenant (cf.
 // useRegistry.ts) ; cette galerie les rend enfin atteignables,
 // équivalent du "template gallery" de la v1.
+
+// Le nucléaire, le quantique et l'électromagnétisme restent hors de vue
+// tant que l'utilisateur n'a pas choisi le niveau Recherche.
+const ADVANCED = ['@luxlab/nuclear', '@luxlab/quantum', '@luxlab/em']
 
 interface TemplateGalleryProps {
   templates: TemplateDef[]
@@ -18,16 +23,18 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({ templates, onC
   const [query, setQuery] = useState('')
   const [pendingId, setPendingId] = useState<string | null>(null)
   const { components, loadComponents } = useSimStore()
+  const level = useAppStore(s => s.level)
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return templates
-    return templates.filter(t =>
+    const visible = templates.filter(t => level === 'research' || !ADVANCED.includes(t.pluginId ?? ''))
+    if (!q) return visible
+    return visible.filter(t =>
       t.title.toLowerCase().includes(q) ||
       t.description.toLowerCase().includes(q) ||
       t.tags.some(tag => tag.toLowerCase().includes(q))
     )
-  }, [templates, query])
+  }, [templates, query, level])
 
   const applyTemplate = (t: TemplateDef) => {
     loadComponents(t.components)
@@ -67,7 +74,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({ templates, onC
               <div key={t.id} style={styles.card}>
                 <div style={styles.cardTop}>
                   <span style={styles.cardTitle}>{t.title}</span>
-                  {t.certified && <span style={styles.certBadge} title="Montage vérifié">✓</span>}
+                  {t.certified && <span style={styles.certBadge} title="Comparé à la formule du cours">✓</span>}
                 </div>
                 <p style={styles.cardDesc}>{t.description}</p>
                 <div style={styles.tagRow}>

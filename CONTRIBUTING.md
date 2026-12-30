@@ -25,7 +25,7 @@ traductions, documentation.
 
 ### Prérequis
 
-- Node.js ≥ 20
+- Node.js ≥ 22.13
 - Rust stable ≥ 1.75 (`rustup update stable`)
 - wasm-pack (`curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh`)
 - Git
@@ -33,7 +33,7 @@ traductions, documentation.
 ### Installation
 
 ```bash
-git clone https://github.com/votre-org/luxlab.git
+git clone https://github.com/atagbacom/luxlab.git
 cd luxlab
 
 npm install
@@ -51,14 +51,14 @@ COOP/COEP corrects (définis dans `vite.config.ts`).
 ### Vérification
 
 ```bash
-# Tests Rust (35 tests de validation physique)
+# Tests Rust (validation physique)
 npm run test:rust
 
-# Tests Vitest (61 tests JS/TS)
+# Tests Vitest (comparaison à la théorie, TP, classe)
 npm run test:js
 
 # TypeScript sans erreur
-npm run typecheck
+npx tsc -b
 ```
 
 ---
@@ -66,7 +66,7 @@ npm run typecheck
 ## Architecture en bref
 
 ```
-luxlab-v2/
+luxlab/
 ├── packages/engine-rust/   Moteur physique Rust → compilé en .wasm
 │   └── src/
 │       ├── geo/            Tracé de rayons, lentilles, prismes
@@ -76,12 +76,14 @@ luxlab-v2/
 │       ├── spectro/        Spectres atomiques, Fraunhofer
 │       └── em/             FDTD 2D avec PML
 │
-└── apps/web/src/
+├── bin/classe.js           Serveur de classe (suivi, banc partagé)
+└── src/
     ├── engine/             Pipeline JS (FieldPropagator, EngineOrchestrator)
     ├── plugins/@luxlab/    Plugins UI (composants, templates, expériences)
     ├── core/plugin-api/    API plugin (LuxPlugin, PluginRegistry)
     ├── panels/             Panneaux résultats, formules, graphes
-    ├── experience/         Moteur TP guidés (ExperienceEngine)
+    ├── experience/         Moteur des TP guidés et TP d'optique (tp/)
+    ├── classroom/          Suivi de classe, codes de résultat
     └── canvas/             Rendu canvas, MeasureTool, FieldRenderer
 ```
 
@@ -145,7 +147,7 @@ plugin.addComponent({
 ### 2. Créer l'icône SVG
 
 ```typescript
-// apps/web/src/sidebar/ComponentIcon.tsx
+// src/sidebar/ComponentIcon.tsx
 
 export const MonComposantIcon: React.FC<IconProps> = ({ size = 32, color = '#5b9bd5' }) => (
   <svg width={size} height={size} viewBox="0 0 32 32" fill="none">
@@ -165,7 +167,7 @@ export const COMPONENT_ICONS = {
 ### 3. Gérer le composant dans le FieldPropagator
 
 ```typescript
-// apps/web/src/engine/FieldPropagator.ts
+// src/engine/FieldPropagator.ts
 // Dans la fonction propagateField(), ajouter un case :
 
 case 'mon-composant': {
@@ -262,7 +264,7 @@ plugin.addEngine({
 ### 2. Enregistrer dans EngineOrchestrator
 
 ```typescript
-// apps/web/src/engine/EngineOrchestrator.ts
+// src/engine/EngineOrchestrator.ts
 
 // Dans detectDomains(), ajouter :
 const hasMonModule = ['mon-composant'].some(t => types.has(t))
@@ -277,6 +279,11 @@ if (hasMonModule) {
 ---
 
 ## Ajouter un TP guidé
+
+Pour un TP d'optique avec tableau de mesures, graphe et compte rendu, partir
+d'un TP existant dans `src/experience/tp/index.ts` et ajouter son résultat
+attendu dans `src/tests/TpOptique.test.ts`. Le format ci-dessous, sans mesures,
+reste valable pour les TP fournis par un plugin.
 
 Les TP guidés utilisent les `ExperienceDef` définies dans les plugins.
 Depuis la v2, le `ExperienceEngine` les évalue réellement.
@@ -436,7 +443,7 @@ npx vitest
 npx vitest run --coverage
 
 # Un fichier spécifique
-npx vitest run src/experience/tests/ExperienceEngine.test.ts
+npx vitest run src/tests/ExperienceEngine.test.ts
 ```
 
 ---
@@ -503,22 +510,11 @@ Le flag `aberrations: true` est envoyé avec les options de simulation en mode
 déclaré mais jamais lu). → Implémenter les aberrations sphériques d'ordre 3
 (coefficient de Seidel) dans `trace_single_ray`.
 
-**[BUG-003] Réseau de diffraction absent du FieldPropagator**
-Le `grating` n'a pas de case dans `propagateField()`. Les maxima de
-diffraction sont calculés analytiquement mais pas via le champ E.
-→ Implémenter la transmission périodique du réseau comme masque de phase.
-
 ### Priorité normale
 
-**[BUG-004] ExperienceEngine sans persistence**
-La progression d'un TP guidé est perdue au rechargement de la page.
-→ Sérialiser `ExperienceProgress` dans `localStorage` via Zustand persist.
-
-**[BUG-005] CursorOverlay non rendu**
-`collabP2P.ts` expose `getRemoteCursors()` mais aucun composant React
-ne les affiche sur le canvas.
-→ Créer `CursorOverlay.tsx` qui lit `getRemoteCursors()` toutes les 100ms
-et dessine les curseurs distants sur un SVG overlay.
+**[BUG-005] Banc partagé sans curseurs ni verrou**
+Les participants sont listés, mais on ne voit pas où chacun travaille, et
+deux élèves peuvent déplacer le même composant (le dernier geste gagne).
 
 **[BUG-006] Scale mm/px non configuré par l'utilisateur**
 Le `scale` de `useAppStore` est initialisé à `1.0` mais il n'existe pas
@@ -531,11 +527,6 @@ de panneau Settings permettant à l'utilisateur de le modifier.
 Le modèle de Cauchy pour ZnSe est incorrect dans le visible (ZnSe est
 un matériau IR). → Ajouter un avertissement dans l'UI si ZnSe est utilisé
 avec λ < 600nm.
-
-**[BUG-008] finalAssessment Young incorrect en v1**
-La réponse attendue dans le TP Young (`answer: 2000`) était en nm mais
-l'unité affichée était mm — incohérence. → Corriger dans le plugin
-`@luxlab/wave-optics` et documenter la formule correcte.
 
 ---
 

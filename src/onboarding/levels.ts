@@ -11,6 +11,7 @@ export const LEVELS: LevelConfig[] = [
       'Éléments optiques',
       'Détecteurs',
       'Interférences',
+      'Polarisation',
     ],
   },
   {

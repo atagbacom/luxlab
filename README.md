@@ -1,8 +1,53 @@
 # LuxLab
 
-**Simulateur de physique interactif pour le navigateur — optique géométrique et ondulatoire, physique quantique, physique nucléaire, spectroscopie et électromagnétisme (FDTD), avec un moteur de calcul Rust compilé en WebAssembly.**
+**Des travaux pratiques d'optique à faire sur un téléphone, avec des mesures, un graphe et un compte rendu.**
 
-LuxLab est une application web éducative qui permet de construire des expériences de physique sur un banc optique virtuel (glisser-déposer de composants sur un canvas) et d'en observer le résultat en temps réel : tracé de rayons, franges d'interférence, spectres, niveaux d'énergie quantiques, propagation d'onde électromagnétique, etc. L'interface (React/TypeScript) pilote un moteur de calcul écrit en Rust et compilé en WebAssembly pour les simulations numériques, avec repli en JavaScript pur pour certains calculs légers. Le projet est conçu pour l'enseignement universitaire de la physique (travaux pratiques guidés, niveaux de difficulté, évaluation automatique) et distribué sous licence MIT.
+LuxLab est un simulateur libre d'optique pour le lycée et la licence. L'élève place une source, une lentille ou des fentes sur un banc virtuel, mesure, trace sa droite et rend un compte rendu en PDF. L'enseignant voit qui a terminé et à quelle étape les autres sont arrêtés.
+
+## Trois TP complets
+
+| TP | Niveau | Ce que l'élève trouve |
+| --- | --- | --- |
+| Lentille convergente | Seconde à Licence 1 | la distance focale, par la relation de conjugaison |
+| Fentes de Young | Terminale, Licence 1 | la longueur d'onde du laser, par la pente de i en fonction de D |
+| Loi de Malus | Terminale, Licence 1 | la proportionnalité entre l'intensité et cos²θ |
+
+Chaque TP suit les mêmes étapes : observer, prédire, mesurer, exploiter, conclure. Pendant un TP, LuxLab n'affiche pas l'interfrange : l'élève la mesure avec deux curseurs.
+
+## En classe
+
+Sur l'ordinateur de l'enseignant :
+
+```bash
+npm install
+npm run classe
+```
+
+La commande affiche l'adresse à ouvrir sur les téléphones reliés au même Wi-Fi. Internet n'est pas nécessaire une fois l'installation faite.
+
+1. L'enseignant ouvre **Classe → Enseignant**, crée sa classe et donne le code de 5 lettres.
+2. Les élèves ouvrent **Classe → Élève** et entrent leur prénom et le code.
+3. Le tableau montre l'avancement de chacun et s'exporte en CSV.
+4. **Classe → À plusieurs** permet de manipuler le même montage à plusieurs.
+
+**Sans ordinateur en classe**, l'élève fait son TP seul, copie son code de résultat à la fin et l'envoie par messagerie. L'enseignant colle les codes reçus dans **Classe → Enseignant**.
+
+À savoir :
+
+- Le suivi (prénoms et avancement) reste sur l'ordinateur de l'enseignant, dans `classes.local.json`, un mois au plus. Les réponses des élèves ne sont pas envoyées.
+- Un code de résultat n'est pas une preuve : un élève habile peut en fabriquer un. Il sert au suivi, pas à la notation.
+- Certains réseaux Wi-Fi empêchent les appareils de se parler. Dans ce cas, un partage de connexion fonctionne en général mieux.
+
+## Sans connexion
+
+Ouvert une première fois depuis un site en HTTPS, LuxLab se garde dans le navigateur et se rouvre sans réseau. Cela ne vaut pas pour l'adresse locale donnée par `npm run classe` (en HTTP) : là, l'ordinateur de l'enseignant doit rester allumé pour rouvrir la page.
+
+## Limites du modèle
+
+- 1 pixel du banc vaut 1 mm.
+- Les franges sont calculées sur un seul axe, en lumière cohérente et pour de petits angles (environ 15°).
+- Les tests comparent les montages d'optique à la formule du cours, avec un écart maximal de 2 %.
+- La physique nucléaire, la physique quantique et l'électromagnétisme sont des modules expérimentaux, visibles au niveau « Recherche » seulement.
 
 ## Stack
 
@@ -14,7 +59,7 @@ LuxLab est une application web éducative qui permet de construire des expérien
 | Rendu du banc optique | Pixi.js (canvas) |
 | Graphes de résultats | Recharts + Canvas 2D |
 | État applicatif | Zustand |
-| Collaboration temps réel | Yjs + y-webrtc (P2P) |
+| Banc partagé | Yjs + y-webrtc, serveur de classe Node (`bin/classe.js`) |
 | Export | jsPDF |
 | Tests unitaires JS/TS | Vitest |
 | Tests physiques Rust | `cargo test` |
@@ -35,10 +80,10 @@ Autour de ce moteur, l'application ajoute :
 
 - un **banc optique interactif** (glisser-déposer, rendu Pixi.js, mesures) ;
 - une **architecture à plugins** (`LuxPlugin`) permettant d'ajouter composants, panneaux de résultats, gabarits d'expérience et TP guidés, packagés en `.luxpkg` (voir `examples/`) ;
-- un **moteur de TP guidés** (parcours pas-à-pas avec validation des paramètres et évaluation finale) ;
-- la **collaboration en temps réel** entre utilisateurs (Yjs / WebRTC) ;
+- un **moteur de TP guidés** (prédiction, tableau de mesures, graphe, compte rendu) ;
+- le **suivi de classe** et le **banc partagé** (Yjs / WebRTC) ;
 - l'**export PDF** des résultats et la sauvegarde/chargement de sessions au format `.lux` ;
-- une installation en **application web progressive** (PWA, manifest et icônes fournis).
+- une **application installable** qui s'ouvre sans connexion (PWA).
 
 ## Structure du projet
 
@@ -48,7 +93,8 @@ luxlab/
 │   ├── canvas/                   Rendu Pixi.js du banc optique, tracé de rayons, outils de mesure
 │   ├── engine/                    Orchestration des calculs (bridge WASM / repli JS)
 │   ├── plugins/@luxlab/           Modules physiques : geo-optics, wave-optics, nuclear, quantum, spectroscopy, em
-│   ├── experience/                 Moteur des TP guidés (ExperienceEngine)
+│   ├── experience/                 Moteur des TP guidés, TP d'optique (`tp/`), compte rendu PDF
+│   ├── classroom/                  Classe : suivi, codes de résultat
 │   ├── panels/                     Panneaux de résultats, formules, graphes
 │   ├── core/plugin-api/            API d'extension par plugins (LuxPlugin)
 │   ├── store/                      État global (Zustand)
@@ -63,7 +109,9 @@ luxlab/
 │       ├── spectro/                Spectres atomiques, raies de Fraunhofer
 │       └── em/                      FDTD 2D
 ├── examples/                   Plugins d'exemple (.luxpkg) et scripts de packaging/validation
-├── apps/, archive/, deploy/, bin/   Applications additionnelles, archives, scripts de déploiement
+├── bin/                        Serveur de classe (`classe.js`) et commande `luxlab`
+├── docs/                       Règles d'interface
+├── deploy/                     Exemple de configuration Apache
 └── public/                     Assets statiques et fichiers PWA (manifest, icônes)
 ```
 
@@ -71,7 +119,7 @@ luxlab/
 
 ### Prérequis
 
-- Node.js ≥ 20
+- Node.js ≥ 22.13
 - Rust stable ≥ 1.75, avec [`wasm-pack`](https://rustwasm.github.io/wasm-pack/) (nécessaire uniquement pour recompiler le moteur physique)
 
 ### Mise en route

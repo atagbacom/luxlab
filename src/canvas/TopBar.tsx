@@ -4,6 +4,7 @@ import { useAppStore } from '../store/useAppStore'
 import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
 import { TemplateGallery } from './TemplateGallery'
+import { ClassButton } from '../classroom/ClassPanel'
 // @ts-expect-error — module JS historique, pas encore typé (cf. plan-v1-final.md)
 import { saveLux, openLuxFile } from '../core/formats/lux.js'
 import type { PhysicsDomain, ComponentDef, TemplateDef } from '../types'
@@ -420,7 +421,7 @@ const FileMenu: React.FC = () => {
 // 12 TemplateDef déclarés par les plugins (addTemplate) mais jamais
 // collectés ni affichés nulle part — cf. TemplateGallery.tsx.
 
-const TemplateGalleryButton: React.FC<{ templates: TemplateDef[] }> = ({ templates }) => {
+export const TemplateGalleryButton: React.FC<{ templates: TemplateDef[] }> = ({ templates }) => {
   const [open, setOpen] = useState(false)
   if (templates.length === 0) return null
 
@@ -506,6 +507,7 @@ export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = 
         <ProjectName />
         <FileMenu />
         <TemplateGalleryButton templates={templates} />
+        <ClassButton style={{ minHeight: '28px', fontSize: '12px', padding: '0 10px' }} />
       </div>
 
       {/* Centre : contrôles simulation */}

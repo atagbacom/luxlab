@@ -19,6 +19,7 @@ import { GuidedTour } from './onboarding/GuidedTour'
 // ── UI principale ─────────────────────────────────────────────────
 import { TopBar, TemplateGalleryButton } from './canvas/TopBar'
 import { TpGallery } from './canvas/TpGallery'
+import { SettingsButton } from './canvas/SettingsPanel'
 import { ClassButton } from './classroom/ClassPanel'
 import { useClassReporting } from './classroom/useClassStore'
 import { StatusBar } from './canvas/StatusBar'
@@ -256,6 +257,7 @@ export const App: React.FC = () => {
           >
             {isRunning ? 'Éteindre' : 'Simuler'}
           </button>
+          <SettingsButton size={40} />
         </div>
 
         <div ref={contentRef} style={styles.contentMobile}>
@@ -358,9 +360,9 @@ const styles: Record<string, React.CSSProperties> = {
   rootMobile: { display: 'flex', flexDirection: 'column', height: '100dvh', background: 'var(--lb-bg)', overflow: 'hidden' },
   sheetMobile: { flexShrink: 0, maxHeight: '45dvh', overflowY: 'auto', borderTop: '1px solid var(--border-strong)', background: 'var(--surface-1)' },
   sheetClose: { width: '100%', minHeight: '44px', background: 'var(--surface-2)', border: 'none', color: 'var(--text-accent)', fontSize: '14px', cursor: 'pointer' },
-  topMobile: { display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 14px', background: 'var(--surface-1)', borderBottom: '0.5px solid var(--border)', flexShrink: 0 },
+  topMobile: { display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 10px', background: 'var(--surface-1)', borderBottom: '0.5px solid var(--border)', flexShrink: 0 },
   logoMobile: { fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)', letterSpacing: '-.02em' },
-  simMobile: { minHeight: '40px', padding: '0 16px', background: 'var(--bg-accent)', border: 'none', borderRadius: '8px', color: 'var(--text-accent)', fontSize: '13px', fontWeight: 500, cursor: 'pointer' },
+  simMobile: { minHeight: '40px', padding: '0 12px', background: 'var(--bg-accent)', border: 'none', borderRadius: '8px', color: 'var(--text-accent)', fontSize: '13px', fontWeight: 500, cursor: 'pointer' },
   contentMobile: { flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 },
   tabBar: { display: 'flex', borderTop: '0.5px solid var(--border)', background: 'var(--surface-1)', flexShrink: 0, paddingBottom: 'env(safe-area-inset-bottom)' },
   tabBtn: { flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '3px', padding: '10px 0', background: 'none', border: 'none', cursor: 'pointer', minHeight: '56px' },

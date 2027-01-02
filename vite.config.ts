@@ -14,7 +14,7 @@ function offline(): Plugin {
     generateBundle(_options, bundle) {
       const files = ['/', ...Object.keys(bundle).filter((f) => f !== 'index.html').map((f) => `/${f}`),
         // Utiles à l'hébergeur et aux moteurs de recherche, pas hors connexion.
-        ...readdirSync('public').filter((f) => !ONLINE_ONLY.includes(f)).map((f) => `/${f}`)]
+        ...readdirSync('public').filter((f) => !ONLINE_ONLY.includes(f) && !f.startsWith('google')).map((f) => `/${f}`)]
       const html = bundle['index.html']
       const version = createHash('sha256')
         .update(files.join('\n') + (html?.type === 'asset' ? String(html.source) : '')).digest('hex').slice(0, 12)

@@ -255,3 +255,7 @@ canvas {
         display: none;
     }
 }
+/* Barre du haut : sur petit écran, l'accessoire laisse la place aux boutons. */
+@media (max-width: 1280px) { .bar-extra { display: none; } }
+@media (max-width: 1120px) { .bar-extra-2 { display: none; } }
+@media (max-width: 380px) { .logo-mobile { display: none; } }

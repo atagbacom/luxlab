@@ -96,7 +96,7 @@ export const useSimStore = create<SimStore>((set) => ({
     }))
   },
 
-  clearComponents: () => set({ components: [], selectedId: null, results: null }),
+  clearComponents: () => set({ components: [], selectedId: null, results: null, isRunning: false }),
 
   editComponents: (components) => set({ components }),
 
@@ -108,14 +108,16 @@ export const useSimStore = create<SimStore>((set) => ({
 
   // ── Simulation ───────────────────────────────────────────────────
 
-  toggleSim: () => set(s => ({ isRunning: !s.isRunning })),
-  setSim:    (v) => set({ isRunning: v }),
+  // Lumière éteinte : ni rayons, ni franges, ni valeurs à relever.
+  toggleSim: () => set(s => ({ isRunning: !s.isRunning, results: null })),
+  setSim:    (v) => set(s => ({ isRunning: v, results: v ? s.results : null })),
 
   setFidelity: (f) => set({ fidelity: f }),
 
   // ── Résultats ────────────────────────────────────────────────────
 
-  setResults:   (r) => set({ results: r }),
+  // Un calcul encore en route à l'extinction ne doit pas rallumer le banc.
+  setResults:   (r) => set(s => (s.isRunning ? { results: r } : s)),
   clearResults: ()  => set({ results: null }),
 
   // ── Projet ───────────────────────────────────────────────────────

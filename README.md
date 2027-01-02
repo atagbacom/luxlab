@@ -15,7 +15,7 @@ LuxLab est un simulateur libre d'optique pour le lycée et la licence. L'élève
 
 Chaque TP suit les mêmes étapes : observer, prédire, mesurer, exploiter, conclure. Pendant un TP, LuxLab n'affiche pas l'interfrange : l'élève la mesure avec deux curseurs.
 
-La galerie propose aussi vingt montages d'optique prêts à l'emploi : loupe, vidéoprojecteur, appareil photo, œil corrigé, etc.
+Le bouton **TP** ouvre la liste, avec une recherche et un filtre par thème. Le bouton **Montages** propose aussi vingt montages d'optique prêts à l'emploi : loupe, vidéoprojecteur, appareil photo, œil corrigé, etc.
 
 ## Créer ses propres TP
 

@@ -18,6 +18,7 @@ import { GuidedTour } from './onboarding/GuidedTour'
 
 // ── UI principale ─────────────────────────────────────────────────
 import { TopBar, TemplateGalleryButton } from './canvas/TopBar'
+import { TpGallery } from './canvas/TpGallery'
 import { ClassButton } from './classroom/ClassPanel'
 import { useClassReporting } from './classroom/useClassStore'
 import { StatusBar } from './canvas/StatusBar'
@@ -41,7 +42,7 @@ import { saveSession, loadSession } from './core/persistence.js'
 type MobileTab = 'components' | 'canvas' | 'results'
 
 const MOBILE_TABS: [MobileTab, string, string][] = [
-  ['components', 'TP et composants', 'M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z'],
+  ['components', 'Composants', 'M3 3h6v6H3zM11 3h6v6h-6zM3 11h6v6H3zM11 11h6v6h-6z'],
   ['canvas', 'Banc', 'M2 2h16v16H2zM5 10h10M10 6v8'],
   ['results', 'Résultats', 'M3 15l4-6 4 3 4-7h2M3 17h14'],
 ]
@@ -69,6 +70,7 @@ const Loader: React.FC<{ label?: string }> = ({ label = 'Chargement…' }) => (
 export const App: React.FC = () => {
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768)
   const [mobileTab, setMobileTab] = useState<MobileTab>('canvas')
+  const [tpOpen, setTpOpen] = useState(false)
 
   useEffect(() => {
     const h = () => setIsMobile(window.innerWidth < 768)
@@ -243,8 +245,8 @@ export const App: React.FC = () => {
     return (
       <div style={styles.rootMobile}>
         <div style={styles.topMobile}>
-          <span style={styles.logoMobile}>LuxLab</span>
-          <TemplateGalleryButton templates={templates} />
+          <span className="logo-mobile" style={styles.logoMobile}>LuxLab</span>
+          <TemplateGalleryButton templates={templates} compact />
           <AtelierButton onStart={launchExperience} />
           <ClassButton style={{ minHeight: '40px', marginLeft: 'auto' }} />
           <button
@@ -252,14 +254,14 @@ export const App: React.FC = () => {
             style={styles.simMobile}
             onClick={() => useSimStore.getState().toggleSim()}
           >
-            {isRunning ? 'Pause' : 'Simuler'}
+            {isRunning ? 'Éteindre' : 'Simuler'}
           </button>
         </div>
 
         <div ref={contentRef} style={styles.contentMobile}>
           <Suspense fallback={<Loader />}>
             {mobileTab === 'components' && (
-              <Sidebar components={componentDefs} experiences={experiences} onStartExperience={launchExperience} onPick={pickComponent} fullWidth />
+              <Sidebar components={componentDefs} onPick={pickComponent} fullWidth />
             )}
             {mobileTab === 'canvas' && <PixiCanvas />}
             {mobileTab === 'results' && (
@@ -278,7 +280,12 @@ export const App: React.FC = () => {
           <ExperiencePanel buildContext={buildValidationContext} docked />
         )}
 
+        {tpOpen && <TpGallery experiences={experiences} onStart={launchExperience} onClose={() => setTpOpen(false)} />}
         <nav style={styles.tabBar}>
+          <button style={{ ...styles.tabBtn, color: 'var(--text-secondary)' }} onClick={() => setTpOpen(true)}>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M5 2h10v16H5zM8 6h4M8 10h4M8 14h2" /></svg>
+            <span style={{ fontSize: '11px' }}>TP</span>
+          </button>
           {MOBILE_TABS.map(([tab, label, icon]) => (
             <button
               key={tab}
@@ -302,12 +309,12 @@ export const App: React.FC = () => {
         <GuidedTour onComplete={completeTour} onSkip={completeTour} />
       )}
 
-      <TopBar componentDefs={componentDefs} templates={templates} onStartExperience={launchExperience} />
+      <TopBar componentDefs={componentDefs} templates={templates} experiences={experiences} onStartExperience={launchExperience} />
 
       <div style={styles.body}>
         {sidebarOpen && (
           <Suspense fallback={<Loader label="Composants…" />}>
-            <Sidebar components={componentDefs} experiences={experiences} onStartExperience={launchExperience} />
+            <Sidebar components={componentDefs} />
           </Suspense>
         )}
 

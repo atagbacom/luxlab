@@ -12,13 +12,11 @@ const LEVEL_RANK: Record<UserLevel, number> = { beginner: 0, l2: 1, research: 2 
 const isComponentLevelVisible = (compLevel: UserLevel, current: UserLevel): boolean =>
   LEVEL_RANK[compLevel] <= LEVEL_RANK[current]
 import { useAppStore } from '../store/useAppStore'
-import type { ComponentDef, UserLevel, ExperienceDef } from '../types'
+import type { ComponentDef, UserLevel } from '../types'
 import { setDraggedComponent } from '../hooks/useDragDrop'
 // ─── Props ───────────────────────────────────────────────────────
 interface SidebarProps {
   components: ComponentDef[]
-  experiences?: ExperienceDef[]
-  onStartExperience?: (def: ExperienceDef) => void
   // Fourni sur téléphone : un appui ajoute le composant au banc.
   onPick?: (def: ComponentDef) => void
   fullWidth?: boolean
@@ -95,12 +93,11 @@ const shortLabel = (label: string): string => {
 
 // ─── Sidebar principale ──────────────────────────────────────────
 export const Sidebar: React.FC<SidebarProps> = ({
-  components, experiences = [], onStartExperience, onPick, fullWidth = false,
+  components, onPick, fullWidth = false,
 }) => {
   const { level, setLevel } = useAppStore()
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const [openThemes, setOpenThemes] = useState<Record<string, boolean>>({})
 
   // Grouper et filtrer par catégorie + niveau + recherche
   const grouped = useMemo(() => {
@@ -120,19 +117,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
     return groups
   }, [components, level, search])
-
-  // Les TP sans niveau viennent des modules avancés.
-  const themes = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    const groups = new Map<string, ExperienceDef[]>()
-    for (const exp of experiences) {
-      if (!exp.level && level === 'beginner') continue
-      if (q && !`${exp.title} ${exp.description} ${exp.level ?? ''}`.toLowerCase().includes(q)) continue
-      const theme = exp.theme ?? 'Autres'
-      groups.set(theme, [...(groups.get(theme) ?? []), exp])
-    }
-    return [...groups]
-  }, [experiences, level, search])
 
   const toggleCategory = (cat: string) =>
     setCollapsed((s) => ({ ...s, [cat]: !s[cat] }))
@@ -171,33 +155,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Groupes de composants */}
       <div style={styles.scroll}>
-        {themes.length > 0 && <div style={{ ...styles.catLabel, padding: '8px 10px 2px', color: 'var(--text-primary)' }}>TP guidés</div>}
-        {themes.map(([theme, list]) => {
-          const open = search !== '' || (openThemes[theme] ?? theme === themes[0][0])
-          return (
-            <div key={theme} style={styles.group}>
-              <button style={styles.catHeader} aria-expanded={open} onClick={() => setOpenThemes((s) => ({ ...s, [theme]: !open }))}>
-                <span style={styles.catLabel}>{theme}</span>
-                <span style={styles.catCount}>{list.length}</span>
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ ...styles.chevron, transform: open ? 'rotate(0deg)' : 'rotate(-90deg)' }}>
-                  <path d="M2 4 L6 8 L10 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </button>
-              {open && (
-                <div style={styles.tpList}>
-                  {list.map((exp) => (
-                    <button key={exp.id} style={styles.tpItem} title={exp.description} onClick={() => onStartExperience?.(exp)}>
-                      {exp.title}
-                      {exp.level && <span style={{ display: 'block', fontSize: '10px', color: 'var(--text-secondary)', marginTop: '2px' }}>{exp.level}</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          )
-        })}
-
-        {Object.entries(grouped).length === 0 && !(search && themes.length) && (
+        {Object.entries(grouped).length === 0 && (
           <div style={styles.empty}>
             {search ? 'Aucun composant trouvé' : 'Aucun composant pour ce niveau'}
           </div>
@@ -270,6 +228,8 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: '6px',
     padding: '10px 10px 6px',
     borderBottom: '0.5px solid var(--border)',
   },
@@ -347,22 +307,6 @@ const styles: Record<string, React.CSSProperties> = {
   chevron: {
     color: 'var(--text-secondary)',
     transition: 'transform .15s',
-  },
-  tpList: {
-    display: 'flex',
-    flexDirection: 'column' as const,
-    gap: '2px',
-    padding: '2px 6px 6px',
-  },
-  tpItem: {
-    textAlign: 'left' as const,
-    background: 'var(--surface-2)',
-    border: '0.5px solid var(--border)',
-    borderRadius: '6px',
-    padding: '6px 8px',
-    fontSize: '11px',
-    color: 'var(--text-primary)',
-    cursor: 'pointer',
   },
   grid: {
     display: 'grid',

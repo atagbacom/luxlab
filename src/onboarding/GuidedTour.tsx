@@ -4,6 +4,13 @@ import type { TourStep } from '../types'
 // ─── Étapes du tour ───────────────────────────────────────────────
 export const TOUR_STEPS: TourStep[] = [
   {
+    id:       'tp',
+    target:   '[data-tour="tp-btn"]',
+    title:    'Travaux pratiques',
+    body:     'Vingt TP guidés, par thème et par niveau. Le montage est déjà prêt.',
+    position: 'bottom',
+  },
+  {
     id:       'sidebar',
     target:   '[data-tour="sidebar"]',
     title:    'Composants optiques',
@@ -21,7 +28,7 @@ export const TOUR_STEPS: TourStep[] = [
     id:       'simulate',
     target:   '[data-tour="simulate-btn"]',
     title:    'Lancer la simulation',
-    body:     'Appuie ici pour activer le moteur physique. Raccourci : Ctrl + Entrée.',
+    body:     'Appuie ici pour allumer la lumière, et encore pour l\'éteindre. Raccourci : Ctrl + Entrée.',
     position: 'bottom',
   },
   {

@@ -4,6 +4,8 @@ import { useAppStore } from '../store/useAppStore'
 import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
 import { TemplateGallery } from './TemplateGallery'
+import { SettingsButton } from './SettingsPanel'
+import { TpGallery } from './TpGallery'
 import { ClassButton } from '../classroom/ClassPanel'
 import { AtelierButton } from '../catalog/Atelier'
 // @ts-expect-error — module JS historique, pas encore typé (cf. plan-v1-final.md)
@@ -210,7 +212,7 @@ const SimButton: React.FC = () => {
       data-tour="simulate-btn"
       disabled={!hasComponents}
       onClick={toggleSim}
-      title={isRunning ? 'Arrêter la simulation (Ctrl+Entrée)' : 'Lancer la simulation (Ctrl+Entrée)'}
+      title={isRunning ? 'Éteindre la lumière (Ctrl+Entrée)' : 'Lancer la simulation (Ctrl+Entrée)'}
       style={{
         ...styles.simBtn,
         ...(isRunning ? styles.simBtnActive : {}),
@@ -220,10 +222,9 @@ const SimButton: React.FC = () => {
       {isRunning ? (
         <>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <rect x="2" y="2" width="3" height="8" rx="1" fill="currentColor" />
-            <rect x="7" y="2" width="3" height="8" rx="1" fill="currentColor" />
+            <rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor" />
           </svg>
-          Pause
+          Éteindre
         </>
       ) : (
         <>
@@ -318,33 +319,6 @@ const DomainToggle: React.FC = () => {
   )
 }
 
-// ─── Thème clair/sombre ───────────────────────────────────────────
-
-const ThemeToggle: React.FC = () => {
-  const { theme, toggleTheme } = useAppStore()
-  const isLight = theme === 'light'
-
-  return (
-    <button
-      style={styles.iconBtn}
-      title={isLight ? 'Passer en thème sombre' : 'Passer en thème clair'}
-      onClick={toggleTheme}
-    >
-      {isLight ? (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <circle cx="7" cy="7" r="3" stroke="currentColor" strokeWidth="1.2" />
-          <path d="M7 1v1.5M7 11.5V13M1 7h1.5M11.5 7H13M2.8 2.8l1 1M10.2 10.2l1 1M11.2 2.8l-1 1M3.8 10.2l-1 1"
-            stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" />
-        </svg>
-      ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <path d="M11.5 8.5A5 5 0 116 1.6a4 4 0 105.5 6.9z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
-        </svg>
-      )}
-    </button>
-  )
-}
-
 // ─── Fichier — sauvegarder/ouvrir un projet .lux ──────────────────
 // lux.js (sérialisation, hash, File System Access API) existait déjà
 // complet mais n'était appelé nulle part — dépendait aussi du
@@ -418,27 +392,30 @@ const FileMenu: React.FC = () => {
   )
 }
 
-// ─── Galerie de templates ──────────────────────────────────────────
-// 12 TemplateDef déclarés par les plugins (addTemplate) mais jamais
-// collectés ni affichés nulle part — cf. TemplateGallery.tsx.
+// ─── Galeries : TP et montages ────────────────────────────────────
 
-export const TemplateGalleryButton: React.FC<{ templates: TemplateDef[] }> = ({ templates }) => {
+const TpButton: React.FC<{ experiences: ExperienceDef[]; onStart: (def: ExperienceDef) => void }> = ({ experiences, onStart }) => {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button data-tour="tp-btn" style={{ ...styles.textBtn, ...styles.textBtnMain }} title="Travaux pratiques guidés" onClick={() => setOpen(true)}>TP</button>
+      {open && <TpGallery experiences={experiences} onStart={onStart} onClose={() => setOpen(false)} />}
+    </>
+  )
+}
+
+export const TemplateGalleryButton: React.FC<{ templates: TemplateDef[]; compact?: boolean }> = ({ templates, compact }) => {
   const [open, setOpen] = useState(false)
   if (templates.length === 0) return null
 
   return (
     <>
-      <button
-        style={styles.iconBtn}
-        title="Galerie de montages pré-configurés"
-        onClick={() => setOpen(true)}
-      >
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-          <rect x="1.5" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
-          <rect x="8" y="1.5" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
-          <rect x="1.5" y="8" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
-          <rect x="8" y="8" width="4.5" height="4.5" rx="1" stroke="currentColor" strokeWidth="1.1" />
-        </svg>
+      <button style={compact ? { ...styles.iconBtn, width: '40px', height: '40px', flexShrink: 0 } : styles.textBtn} aria-label="Montages" title="Galerie de montages prêts à l'emploi" onClick={() => setOpen(true)}>
+        {compact ? (
+          <svg width="18" height="18" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.1" aria-hidden="true">
+            <path d="M1.5 1.5H6V6H1.5zM8 1.5h4.5V6H8zM1.5 8H6v4.5H1.5zM8 8h4.5v4.5H8z" />
+          </svg>
+        ) : 'Montages'}
       </button>
       {open && <TemplateGallery templates={templates} onClose={() => setOpen(false)} />}
     </>
@@ -496,18 +473,20 @@ const KeyHint: React.FC<{ keys: string }> = ({ keys }) => (
 interface TopBarProps {
   componentDefs?: ComponentDef[]
   templates?: TemplateDef[]
-  onStartExperience?: (def: ExperienceDef) => void
+  experiences?: ExperienceDef[]
+  onStartExperience: (def: ExperienceDef) => void
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = [], onStartExperience }) => {
+export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = [], experiences = [], onStartExperience }) => {
   return (
     <header style={styles.bar}>
       {/* Gauche : logo + nom projet */}
       <div style={styles.left}>
         <Logo />
         <div style={styles.divider} />
-        <ProjectName />
+        <div className="bar-extra-2"><ProjectName /></div>
         <FileMenu />
+        <TpButton experiences={experiences} onStart={onStartExperience} />
         <TemplateGalleryButton templates={templates} />
         <AtelierButton onStart={onStartExperience} style={{ minHeight: '28px', fontSize: '12px', padding: '0 10px' }} />
         <ClassButton style={{ minHeight: '28px', fontSize: '12px', padding: '0 10px' }} />
@@ -517,7 +496,7 @@ export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = 
       <div style={styles.center}>
         <FidelitySelect />
         <SimButton />
-        <KeyHint keys="Ctrl+↵" />
+        <span className="bar-extra"><KeyHint keys="Ctrl+↵" /></span>
       </div>
 
       {/* Droite : outils + zoom + status */}
@@ -530,8 +509,8 @@ export const TopBar: React.FC<TopBarProps> = ({ componentDefs = [], templates = 
         <ClearButton />
         <ExportButton componentDefs={componentDefs} />
         <div style={styles.divider} />
-        <ThemeToggle />
-        <WasmBadge />
+        <SettingsButton desktop />
+        <div className="bar-extra"><WasmBadge /></div>
       </div>
     </header>
   )
@@ -657,6 +636,11 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '2px 4px',
     borderRadius: '4px',
   },
+  textBtn: {
+    minHeight: '28px', padding: '0 10px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap',
+    background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: '8px', color: 'var(--text-primary)',
+  },
+  textBtnMain: { background: 'var(--bg-accent)', borderColor: 'var(--text-accent)', color: 'var(--text-accent)', fontWeight: 600 },
   iconBtn: {
     display: 'flex',
     alignItems: 'center',

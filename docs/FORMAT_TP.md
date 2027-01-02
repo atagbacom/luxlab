@@ -2,7 +2,15 @@
 
 Un TP ou un montage LuxLab est un fichier JSON de 40 Ko au plus. Il contient des textes, des composants et des formules, jamais de code exécuté : on peut ouvrir un fichier reçu sans risque. L'**Atelier** de LuxLab l'écrit à ta place. Ce document sert à ceux qui veulent le produire ou le lire avec un autre outil.
 
-Ce format est distinct des plugins `.luxpkg`, qui contiennent du code et ajoutent de nouveaux composants ou calculs.
+Ces documents s'échangent dans des fichiers `.lux`. Le champ `luxlab` dit ce que le fichier contient :
+
+| `luxlab` | Contenu |
+| --- | --- |
+| `"1.0"` | un banc enregistré depuis le menu Fichier |
+| `"tp"` ou `"montage"` | un seul document, décrit plus bas |
+| `"collection"` | plusieurs TP et montages : `version` (1), `title`, et `items`, la liste des documents (2 000 au plus) |
+
+Un fichier fait 20 Mo au plus. LuxLab le lit, contrôle chaque document, puis montre ce qu'il contient avant d'ajouter quoi que ce soit. Un document refusé n'empêche pas d'ajouter les autres. Les anciens fichiers `.lux` et `.luxlab.json` s'ouvrent toujours.
 
 ## Un montage
 

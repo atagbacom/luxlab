@@ -18,6 +18,7 @@ import { GuidedTour } from './onboarding/GuidedTour'
 
 // ── UI principale ─────────────────────────────────────────────────
 import { TopBar, TemplateGalleryButton } from './canvas/TopBar'
+import { TpMark } from './brand/Brand'
 import { TpGallery } from './canvas/TpGallery'
 import { SettingsButton } from './canvas/SettingsPanel'
 import { ClassButton } from './classroom/ClassPanel'
@@ -285,7 +286,7 @@ export const App: React.FC = () => {
         {tpOpen && <TpGallery experiences={experiences} onStart={launchExperience} onClose={() => setTpOpen(false)} />}
         <nav style={styles.tabBar}>
           <button style={{ ...styles.tabBtn, color: 'var(--text-secondary)' }} onClick={() => setTpOpen(true)}>
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="M5 2h10v16H5zM8 6h4M8 10h4M8 14h2" /></svg>
+            <TpMark size={20} />
             <span style={{ fontSize: '11px' }}>TP</span>
           </button>
           {MOBILE_TABS.map(([tab, label, icon]) => (

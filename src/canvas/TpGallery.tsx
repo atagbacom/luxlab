@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { TpMark } from '../brand/Brand'
 import { useExperienceStore } from '../experience/useExperienceStore'
 import { useAppStore } from '../store/useAppStore'
 import type { ExperienceDef } from '../types'
@@ -47,7 +48,7 @@ export const TpGallery: React.FC<TpGalleryProps> = ({ experiences, onStart, onCl
     <div style={styles.backdrop} onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label="Travaux pratiques" style={styles.panel} onClick={(e) => e.stopPropagation()}>
         <div style={styles.header}>
-          <span style={styles.title}>Travaux pratiques</span>
+          <span style={{ ...styles.title, display: 'flex', alignItems: 'center', gap: '10px' }}><TpMark size={28} />Travaux pratiques</span>
           <button style={styles.closeBtn} onClick={onClose} aria-label="Fermer">✕</button>
         </div>
 

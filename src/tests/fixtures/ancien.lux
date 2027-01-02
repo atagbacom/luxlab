@@ -1,0 +1,76 @@
+{
+  "luxlab": "1.0",
+  "meta": {
+    "title": "Ma lentille",
+    "author": "Ancien LuxLab",
+    "institution": "",
+    "created": "2027-01-02T10:32:33.618Z",
+    "modified": "2027-01-02T10:32:33.618Z",
+    "hash": "sha256:6d3fb4e0336e683570856afe58de5da9010e0ba34efe21d1157d4fd9259423cd",
+    "doi": null,
+    "license": "CC-BY-4.0",
+    "lang": "fr",
+    "tags": [],
+    "description": ""
+  },
+  "requires": {
+    "plugins": [
+      {
+        "id": "@luxlab/geo-optics",
+        "version": "1.0.0"
+      }
+    ]
+  },
+  "settings": {
+    "activePlugins": [
+      "@luxlab/geo-optics"
+    ],
+    "fidelity": "precise",
+    "simParams": {}
+  },
+  "canvas": {
+    "zoom": 0.8,
+    "pan": {
+      "x": 10,
+      "y": 5
+    }
+  },
+  "components": [
+    {
+      "id": "source-1",
+      "type": "source",
+      "pluginId": "@luxlab/geo-optics",
+      "moduleId": "geo",
+      "x": 80,
+      "y": 220,
+      "params": {
+        "wavelength": 550,
+        "sourceType": "parallel"
+      }
+    },
+    {
+      "id": "lens-2",
+      "type": "lens",
+      "pluginId": "@luxlab/geo-optics",
+      "moduleId": "geo",
+      "x": 260,
+      "y": 220,
+      "params": {
+        "focalLength": 100
+      }
+    },
+    {
+      "id": "screen-3",
+      "type": "screen",
+      "pluginId": "@luxlab/geo-optics",
+      "moduleId": "geo",
+      "x": 360,
+      "y": 220,
+      "params": {
+        "height": 120
+      }
+    }
+  ],
+  "connections": [],
+  "notes": ""
+}

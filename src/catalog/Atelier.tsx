@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, hasClassServer } from '../classroom/useClassStore'
 import { S } from '../classroom/dialogStyles'
 import { QUANTITIES, readings, type Quantity } from '../engine/readings'
@@ -6,8 +6,12 @@ import { parseNumber } from '../experience/answers'
 import { useSimStore } from '../store/useSimStore'
 import type { ExperienceDef } from '../types'
 import { nameBench } from './bench'
-import { checkTp, MAX_PACK_BYTES, parsePack, THEMES, toExperience, type Check, type Pack, type TpPack } from './pack'
+import { IncomingPanel } from './IncomingPanel'
+import { makeCollection, saveAs } from './luxFile'
+import { checkTp, parsePack, THEMES, toExperience, type Check, type Pack, type TpPack } from './pack'
 import { TP_PACKS } from './tp'
+import { saveBench } from './saveBench'
+import { pickFile, useIncoming } from './useIncoming'
 import { newId, useLibrary } from './useLibrary'
 
 // ─── Atelier ─────────────────────────────────────────────────────
@@ -19,10 +23,11 @@ type Start = (def: ExperienceDef) => void
 
 export const AtelierButton: React.FC<{ onStart?: Start; style?: React.CSSProperties }> = ({ onStart, style }) => {
   const [open, setOpen] = useState(false)
+  const incoming = useIncoming((s) => s.reading !== null)
   return (
     <>
       <button style={{ ...S.secondary, minHeight: 40, ...style }} onClick={() => setOpen(true)}>Atelier</button>
-      {open && <Atelier onClose={() => setOpen(false)} onStart={onStart} />}
+      {(open || incoming) && <Atelier onClose={() => { setOpen(false); useIncoming.getState().clear() }} onStart={onStart} />}
     </>
   )
 }
@@ -31,6 +36,7 @@ const Atelier: React.FC<{ onClose: () => void; onStart?: Start }> = ({ onClose, 
   const [tab, setTab] = useState<Tab>('library')
   const [editing, setEditing] = useState<TpPack | null>(null)
   const [message, setMessage] = useState('')
+  const { reading, serial, clear } = useIncoming()
   const saved = (p: Pack) => { setMessage(`« ${p.title} » est enregistré sur cet appareil.`); setEditing(null); setTab('library') }
   const start = (p: TpPack) => { onStart?.(toExperience(p)); onClose() }
 
@@ -47,16 +53,17 @@ const Atelier: React.FC<{ onClose: () => void; onStart?: Start }> = ({ onClose, 
           <div style={S.tabs} role="tablist">
             {TABS.map(([id, label]) => (
               <button key={id} role="tab" aria-selected={tab === id} style={{ ...S.tab, ...(tab === id ? S.tabOn : {}) }}
-                onClick={() => { setTab(id); setMessage(''); setEditing(null) }}>{label}</button>
+                onClick={() => { setTab(id); setMessage(''); setEditing(null); clear() }}>{label}</button>
             ))}
           </div>
           <button style={S.close} onClick={onClose} aria-label="Fermer">×</button>
         </div>
         <div style={S.body}>
-          {message && <p role="status" style={S.ok}>{message}</p>}
-          {tab === 'library' && <LibraryTab onStart={start} onClose={onClose} onEdit={(p) => { setEditing(p); setMessage(''); setTab('tp') }} />}
-          {tab === 'montage' && <MontageTab onSaved={saved} />}
-          {tab === 'tp' && <TpTab key={editing?.id ?? 'new'} initial={editing} onSaved={saved} />}
+          {message && !reading && <p role="status" style={S.ok}>{message}</p>}
+          {reading && <IncomingPanel key={`${serial}-${reading.kind}`} reading={reading} onClose={onClose} onDone={(m = '') => { setMessage(m); setTab('library'); clear() }} />}
+          {!reading && tab === 'library' && <LibraryTab onStart={start} onClose={onClose} onEdit={(p) => { setEditing(p); setMessage(''); setTab('tp') }} />}
+          {!reading && tab === 'montage' && <MontageTab onSaved={saved} />}
+          {!reading && tab === 'tp' && <TpTab key={editing?.id ?? 'new'} initial={editing} onSaved={saved} />}
         </div>
       </div>
     </div>
@@ -65,13 +72,6 @@ const Atelier: React.FC<{ onClose: () => void; onStart?: Start }> = ({ onClose, 
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Une erreur est survenue.')
 const kindName = (kind: string) => (kind === 'tp' ? 'TP' : 'Montage')
-
-function download(pack: Pack) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(pack, null, 2)], { type: 'application/json' }))
-  const a = document.createElement('a')
-  a.href = url; a.download = `${pack.id}.luxlab.json`; a.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
-}
 
 // ─── Mes documents et catalogue de l'école ───────────────────────
 
@@ -82,7 +82,11 @@ const LibraryTab: React.FC<{ onStart: (p: TpPack) => void; onEdit: (p: TpPack) =
   const [server, setServer] = useState(false)
   const [shelf, setShelf] = useState<Shelf[]>([])
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null)
-  const file = useRef<HTMLInputElement>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [name, setName] = useState('')
+  const chosen = packs.filter((p) => picked.has(p.id))
+  const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (!n.delete(id)) n.add(id); return n })
+  const hasBench = useSimStore((s) => s.components.length > 0)
   const say = (ok: boolean, text: string) => setStatus({ ok, text })
 
   const refresh = useCallback(async () => {
@@ -95,11 +99,6 @@ const LibraryTab: React.FC<{ onStart: (p: TpPack) => void; onEdit: (p: TpPack) =
     if (!r.pack) return say(false, r.errors.slice(0, 3).join(' '))
     if (r.pack.luxlab === 'tp') { const c = checkTp(r.pack); if (!c.ok) return say(false, `Ce TP ne marcherait pas. ${c.message}`) }
     say(true, `« ${add(r.pack).title} » est ajouté.`)
-  }
-  const openFile = async (f: File | undefined) => {
-    if (!f) return
-    if (f.size > MAX_PACK_BYTES) return say(false, 'Ce fichier est trop gros pour être un TP LuxLab.')
-    try { receive(JSON.parse(await f.text())) } catch { say(false, 'Ce fichier est illisible.') }
   }
   const publish = async (p: Pack) => {
     try { await api('/catalogue', { method: 'POST', headers: { 'x-cle-ecole': schoolKey }, body: JSON.stringify(p) }); await refresh(); say(true, `« ${p.title} » est au catalogue de l'école.`) }
@@ -117,19 +116,30 @@ const LibraryTab: React.FC<{ onStart: (p: TpPack) => void; onEdit: (p: TpPack) =
       {packs.length === 0 && <p style={S.note}>Rien ici pour l'instant. Crée un TP ou un montage, ou ouvre un fichier reçu d'un collègue.</p>}
       {packs.map((p) => (
         <div key={p.id} style={S.box}>
-          <p style={S.text}><strong>{p.title}</strong> · {kindName(p.luxlab)}{p.author && ` · ${p.author}`}</p>
+          <p style={{ ...S.text, display: 'flex', gap: 10, alignItems: 'baseline' }}>
+            {packs.length > 1 && <input type="checkbox" aria-label={`Choisir ${p.title} pour une collection`} checked={picked.has(p.id)} onChange={() => toggle(p.id)} />}
+            <span><strong>{p.title}</strong> · {kindName(p.luxlab)}{p.author && ` · ${p.author}`}</span></p>
           <div style={ROW}>
             {p.luxlab === 'tp' && <button style={SMALL} onClick={() => onStart(p)}>Lancer</button>}
             {p.luxlab === 'tp' && <button style={SMALL} onClick={() => onEdit(p)}>Modifier</button>}
             {p.luxlab === 'montage' && <button style={SMALL} onClick={() => { useSimStore.getState().loadComponents(structuredClone(p.components)); onClose() }}>Poser sur le banc</button>}
-            <button style={SMALL} onClick={() => download(p)}>Exporter</button>
+            <button style={SMALL} onClick={() => saveAs(p.title, p)}>Exporter</button>
             {server && <button style={SMALL} disabled={!schoolKey.trim()} title={schoolKey.trim() ? undefined : 'Entre d\'abord la clé de l\'école'} onClick={() => publish(p)}>Déposer à l'école</button>}
             <button style={SMALL} onClick={() => { if (window.confirm(`Supprimer « ${p.title} » de cet appareil ?`)) remove(p.id) }}>Supprimer</button>
           </div>
         </div>
       ))}
-      <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = '' }} />
-      <button style={S.secondary} onClick={() => file.current?.click()}>Ouvrir un fichier</button>
+      {chosen.length > 0 && (
+        <form style={{ ...S.box, ...S.stack }} onSubmit={(e) => { e.preventDefault(); const title = name.trim() || 'Collection'; saveAs(title, makeCollection(title, chosen)); setPicked(new Set()); say(true, `La collection « ${title} » est enregistrée dans un fichier .lux.`) }}>
+          <Field label="Nom de la collection" value={name} onChange={setName} />
+          <button style={S.secondary}>Exporter {chosen.length} document{chosen.length > 1 ? 's' : ''} dans un fichier</button>
+        </form>
+      )}
+      <button style={S.primary} onClick={pickFile}>Ajouter un fichier .lux</button>
+      <div style={{ ...ROW, marginTop: 0 }}>
+        {hasBench && <button style={SMALL} onClick={() => { void saveBench() }}>Enregistrer le banc</button>}
+        {packs.length > 0 && <button style={SMALL} onClick={() => { const title = `Sauvegarde LuxLab ${new Date().toISOString().slice(0, 10)}`; saveAs(title, makeCollection(title, packs)); say(true, 'Tous tes documents sont enregistrés dans un fichier .lux.') }}>Tout sauvegarder</button>}
+      </div>
 
       {server && (
         <section style={{ ...S.stack, borderTop: '1px solid var(--border)', paddingTop: 14 }}>

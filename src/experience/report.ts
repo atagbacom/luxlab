@@ -48,7 +48,9 @@ export async function downloadReport(tp: ExperienceDef, progress: ExperienceProg
   }
 
   doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(120)
-  doc.text('Mesures réalisées sur LuxLab, simulateur d\'optique.', left, 290)
+  const credit = 'Mesures réalisées sur LuxLab, '
+  doc.text(credit, left, 290)
+  doc.textWithLink('par Àtagbà', left + doc.getTextWidth(credit), 290, { url: 'https://www.atagba.com' })
   doc.save(`TP_${tp.title}_${who.name || 'eleve'}.pdf`.replace(/[^\p{L}\p{N}._-]+/gu, '_'))
 
   function drawTable(rows: MeasureRow[], q: { x: { label: string; unit: string }; y: { label: string; unit: string } }) {

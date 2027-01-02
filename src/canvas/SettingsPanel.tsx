@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { ParAtagba } from '../brand/Brand'
 import { S } from '../classroom/dialogStyles'
 import { install, useInstall, type InstallState } from '../core/install'
 import { LEVELS } from '../onboarding/levels'
@@ -9,9 +10,9 @@ import { useSimStore } from '../store/useSimStore'
 
 const HELP: Record<Exclude<InstallState, 'ready'>, string> = {
   installed: 'LuxLab est installé sur cet appareil.',
-  ios: 'Dans Safari, touche Partager, puis « Sur l\'écran d\'accueil ».',
+  ios: 'Dans Safari, touche Partager, puis « Sur l\'écran d\'accueil ».',
   insecure: 'L\'adresse de la classe ne permet pas l\'installation. Ouvre https://luxlab.atagba.com avec Internet, puis installe LuxLab depuis ses réglages.',
-  manual: 'Ouvre le menu du navigateur et choisis « Installer » ou « Ajouter à l\'écran d\'accueil ». Si ce choix n\'existe pas, essaie avec Chrome, Edge ou Brave.',
+  manual: 'Ouvre le menu du navigateur et choisis « Installer » ou « Ajouter à l\'écran d\'accueil ». Si ce choix n\'existe pas, essaie avec Chrome, Edge ou Brave.',
 }
 
 const Choice: React.FC<{ label: string; options: [string, string][]; value: string; onChange: (v: string) => void }> = ({ label, options, value, onChange }) => (
@@ -79,6 +80,7 @@ const Settings: React.FC<{ onClose: () => void; desktop: boolean }> = ({ onClose
           )}
           {desktop && <button style={S.secondary} onClick={() => { useAppStore.setState({ tourCompleted: false }); onClose() }}>Revoir la visite guidée</button>}
           {wasmStatus === 'fallback' && <p style={S.warn}>Le moteur rapide est indisponible : les calculs sont plus lents.</p>}
+          <ParAtagba />
         </div>
       </div>
     </div>

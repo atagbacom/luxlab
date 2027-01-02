@@ -5,6 +5,7 @@ import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
 import { TemplateGallery } from './TemplateGallery'
 import { SettingsButton } from './SettingsPanel'
+import { LuxLabLogo, TpMark } from '../brand/Brand'
 import { TpGallery } from './TpGallery'
 import { ClassButton } from '../classroom/ClassPanel'
 import { AtelierButton } from '../catalog/Atelier'
@@ -16,12 +17,7 @@ import type { PhysicsDomain, ComponentDef, ExperienceDef, TemplateDef } from '..
 
 const Logo: React.FC = () => (
   <div style={styles.logo}>
-    <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-      <circle cx="11" cy="11" r="9" stroke="#5b9bd5" strokeWidth="1.4" />
-      <path d="M5 11 Q8 7 11 11 Q14 15 17 11"
-        stroke="#5b9bd5" strokeWidth="1.8" fill="none" strokeLinecap="round" />
-      <circle cx="11" cy="11" r="2.5" fill="#5b9bd5" />
-    </svg>
+    <LuxLabLogo size={24} />
     <span style={styles.logoText}>LuxLab</span>
   </div>
 )
@@ -398,7 +394,7 @@ const TpButton: React.FC<{ experiences: ExperienceDef[]; onStart: (def: Experien
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button data-tour="tp-btn" style={{ ...styles.textBtn, ...styles.textBtnMain }} title="Travaux pratiques guidés" onClick={() => setOpen(true)}>TP</button>
+      <button data-tour="tp-btn" style={{ ...styles.textBtn, ...styles.textBtnMain }} title="Travaux pratiques guidés" onClick={() => setOpen(true)}><TpMark size={16} />TP</button>
       {open && <TpGallery experiences={experiences} onStart={onStart} onClose={() => setOpen(false)} />}
     </>
   )
@@ -640,7 +636,7 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: '28px', padding: '0 10px', fontSize: '12px', cursor: 'pointer', whiteSpace: 'nowrap',
     background: 'transparent', border: '1px solid var(--border-strong)', borderRadius: '8px', color: 'var(--text-primary)',
   },
-  textBtnMain: { background: 'var(--bg-accent)', borderColor: 'var(--text-accent)', color: 'var(--text-accent)', fontWeight: 600 },
+  textBtnMain: { display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--bg-accent)', borderColor: 'var(--text-accent)', color: 'var(--text-accent)', fontWeight: 600 },
   iconBtn: {
     display: 'flex',
     alignItems: 'center',

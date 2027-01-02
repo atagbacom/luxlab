@@ -1,4 +1,4 @@
-# LuxLab
+# <img src="public/icon.svg" width="36" alt=""> LuxLab
 
 **Des travaux pratiques d'optique à faire sur un téléphone, avec des mesures, un graphe et un compte rendu.**
 
@@ -170,3 +170,5 @@ Le guide de contribution (`CONTRIBUTING.md`) détaille l'architecture du flux de
 ## Licence
 
 MIT — voir [`LICENSE`](./LICENSE).
+
+LuxLab est un projet libre, par [Àtagbà](https://www.atagba.com).

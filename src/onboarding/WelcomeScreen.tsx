@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { LuxLabLogo, ParAtagba, TpMark } from '../brand/Brand'
 import type { UserLevel } from '../types'
 
 interface WelcomeScreenProps {
@@ -157,12 +158,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
         {/* Logo + titre */}
         <div style={styles.header}>
           <div style={styles.logo}>
-            <svg width="36" height="36" viewBox="0 0 36 36" fill="none">
-              <circle cx="18" cy="18" r="16" stroke="#5b9bd5" strokeWidth="1.5" />
-              <path d="M8 18 Q12 12 18 18 Q24 24 28 18"
-                stroke="#5b9bd5" strokeWidth="2" fill="none" strokeLinecap="round" />
-              <circle cx="18" cy="18" r="3" fill="#5b9bd5" />
-            </svg>
+            <LuxLabLogo size={48} />
           </div>
           <div>
             <div style={styles.title}>LuxLab</div>
@@ -183,10 +179,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
           {[
             { icon: '◎', label: 'Optique géométrique', desc: 'Lentilles, miroirs, prismes' },
             { icon: '≈', label: 'Optique ondulatoire', desc: 'Interférences, diffraction' },
-            { icon: '✓', label: 'TP guidés', desc: 'Mesures, graphe, compte rendu' },
+            { icon: <TpMark size={24} />, label: 'TP guidés', desc: 'Mesures, graphe, compte rendu' },
           ].map((f) => (
-            <div key={f.icon} style={styles.feature}>
-              <div style={styles.featureIcon}>{f.icon}</div>
+            <div key={f.label} style={styles.feature}>
+              <div style={{ ...styles.featureIcon, display: 'flex', justifyContent: 'center', alignItems: 'center', height: 28 }}>{f.icon}</div>
               <div style={styles.featureLabel}>{f.label}</div>
               <div style={styles.featureDesc}>{f.desc}</div>
             </div>
@@ -196,6 +192,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onStart }) => {
         <button style={styles.btnPrimary} onClick={() => onStart('beginner' as UserLevel)}>
           Commencer
         </button>
+        <ParAtagba />
 
       </div>
     </div>

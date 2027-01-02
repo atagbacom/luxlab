@@ -1,0 +1,5 @@
+# Réglages de cache lus par Cloudflare (jamais servis aux visiteurs).
+# Le nom des fichiers de /assets change avec leur contenu : on peut les
+# garder un an. Le reste garde le réglage de Cloudflare, qui revérifie.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

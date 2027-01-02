@@ -11,7 +11,8 @@ function offline(): Plugin {
     apply: 'build',
     generateBundle(_options, bundle) {
       const files = ['/', ...Object.keys(bundle).filter((f) => f !== 'index.html').map((f) => `/${f}`),
-        ...readdirSync('public').map((f) => `/${f}`)]
+        // `_headers` est lu par l'hébergeur, il n'a pas d'adresse à lui.
+        ...readdirSync('public').filter((f) => !f.startsWith('_')).map((f) => `/${f}`)]
       const html = bundle['index.html']
       const version = createHash('sha256')
         .update(files.join('\n') + (html?.type === 'asset' ? String(html.source) : '')).digest('hex').slice(0, 12)

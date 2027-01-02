@@ -12,8 +12,6 @@ Ces documents s'échangent dans des fichiers `.lux`. Le champ `luxlab` dit ce qu
 
 Un fichier fait 20 Mo au plus. LuxLab le lit, contrôle chaque document, puis montre ce qu'il contient avant d'ajouter quoi que ce soit. Un document refusé n'empêche pas d'ajouter les autres. Les anciens fichiers `.lux` et `.luxlab.json` s'ouvrent toujours.
 
-Un `.lux` ne contient jamais de code. Les extensions `.luxpkg` en contiennent, et ajoutent des composants ou des calculs : elles s'adressent aux développeurs et ne s'installent pas depuis LuxLab.
-
 ## Un montage
 
 | Champ | Contenu |

@@ -200,7 +200,7 @@ export const PixiCanvas: React.FC = () => {
   useEffect(() => {
     if (appRef.current?.renderer) {
       appRef.current.renderer.background.color = THEME_BG[theme]
-      doRender()
+      doRenderRef.current()
     }
   }, [theme])
 
@@ -212,7 +212,9 @@ export const PixiCanvas: React.FC = () => {
       const { width, height } = entry.contentRect
       if (appRef.current?.renderer) {
         appRef.current.renderer.resize(width, height)
-        doRender()
+        // La référence, pas doRender : cet effet ne tourne qu'au montage et
+        // redessinerait sinon le banc vide du tout premier affichage.
+        doRenderRef.current()
       }
     })
     ro.observe(wrap)

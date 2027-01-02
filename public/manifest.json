@@ -13,6 +13,9 @@
     { "src":"/icon-512.png", "sizes":"512x512", "type":"image/png"    },
     { "src":"/icon-maskable-512.png", "sizes":"512x512", "type":"image/png", "purpose":"maskable" }
   ],
+  "file_handlers": [
+    { "action": "/", "accept": { "application/vnd.luxlab+json": [".lux"] }, "launch_type": "single-client" }
+  ],
   "categories": ["education", "productivity", "science"],
   "lang": "fr"
 }

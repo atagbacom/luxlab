@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { useSimStore, type SimComponent } from '../store/useSimStore'
+import { useSimStore } from '../store/useSimStore'
 import { useAppStore } from '../store/useAppStore'
 import { MeasureToolButton } from '../canvas/MeasureTool'
 import { ExportPanel } from '../formats/ExportPanel'
@@ -9,8 +9,8 @@ import { LuxLabLogo, TpMark } from '../brand/Brand'
 import { TpGallery } from './TpGallery'
 import { ClassButton } from '../classroom/ClassPanel'
 import { AtelierButton } from '../catalog/Atelier'
-// @ts-expect-error — module JS historique, pas encore typé (cf. plan-v1-final.md)
-import { saveLux, openLuxFile } from '../core/formats/lux.js'
+import { saveBench } from '../catalog/saveBench'
+import { pickFile } from '../catalog/useIncoming'
 import type { PhysicsDomain, ComponentDef, ExperienceDef, TemplateDef } from '../types'
 
 // ─── Logo LuxLab ─────────────────────────────────────────────────
@@ -315,58 +315,26 @@ const DomainToggle: React.FC = () => {
   )
 }
 
-// ─── Fichier — sauvegarder/ouvrir un projet .lux ──────────────────
-// lux.js (sérialisation, hash, File System Access API) existait déjà
-// complet mais n'était appelé nulle part — dépendait aussi du
-// PluginRegistry.js mort (jamais peuplé par le vrai pont de plugins),
-// nettoyé au passage.
+// ─── Fichier .lux ─────────────────────────────────────────────────
 
 const FileMenu: React.FC = () => {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
-  const { components, loadComponents, projectName, setProjectName, fidelity, setFidelity } = useSimStore()
-  const { zoom, pan, setZoom, setPan } = useAppStore()
 
   const handleSave = async () => {
     setBusy(true)
-    try {
-      const result = await saveLux(
-        { components, zoom: zoom.x, pan, fidelity },
-        { title: projectName }
-      )
-      if (result?.success) console.log(`[LuxLab] Projet sauvegardé : ${result.filename}`)
-    } catch (err) {
-      console.error('[LuxLab] Erreur sauvegarde .lux :', err)
-    } finally {
-      setBusy(false)
-      setOpen(false)
-    }
+    try { await saveBench() }
+    catch (err) { console.error('[LuxLab] Erreur sauvegarde .lux :', err) }
+    finally { setBusy(false); setOpen(false) }
   }
-
-  const handleOpen = async () => {
-    setBusy(true)
-    try {
-      const result = await openLuxFile()
-      if (!result) return
-      const { doc } = result
-      loadComponents((doc.components ?? []) as SimComponent[])
-      if (doc.meta?.title) setProjectName(doc.meta.title)
-      if (doc.canvas?.zoom) setZoom(doc.canvas.zoom)
-      if (doc.canvas?.pan) setPan(doc.canvas.pan)
-      if (doc.settings?.fidelity) setFidelity(doc.settings.fidelity)
-    } catch (err) {
-      console.error('[LuxLab] Erreur ouverture .lux :', err)
-    } finally {
-      setBusy(false)
-      setOpen(false)
-    }
-  }
+  // Le fichier est lu, contrôlé, puis présenté dans l'Atelier.
+  const handleOpen = () => { setOpen(false); pickFile() }
 
   return (
     <div style={{ position: 'relative' }}>
       <button
         style={styles.iconBtn}
-        title="Fichier — sauvegarder / ouvrir un projet .lux"
+        title="Fichier — enregistrer ou ouvrir un .lux"
         onClick={() => setOpen((v) => !v)}
       >
         <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
@@ -377,7 +345,7 @@ const FileMenu: React.FC = () => {
       {open && (
         <div style={styles.domainPopover}>
           <button style={styles.fileMenuItem} disabled={busy} onClick={handleSave}>
-            Enregistrer (.lux)
+            Enregistrer le banc (.lux)
           </button>
           <button style={styles.fileMenuItem} disabled={busy} onClick={handleOpen}>
             Ouvrir…

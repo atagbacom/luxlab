@@ -91,10 +91,10 @@ Les modules ci-dessous correspondent aux fichiers réellement présents dans `pa
 Autour de ce moteur, l'application ajoute :
 
 - un **banc optique interactif** (glisser-déposer, rendu Pixi.js, mesures) ;
-- une **architecture à plugins** (`LuxPlugin`) permettant d'ajouter composants, panneaux de résultats, gabarits d'expérience et TP guidés, packagés en `.luxpkg` (voir `examples/`) ;
+- une **architecture à plugins** (`LuxPlugin`) permettant d'ajouter composants, panneaux de résultats, gabarits d'expérience et TP guidés, packagés en `.luxpkg` (voir `examples/`) ; ces extensions contiennent du code et ne s'installent pas encore depuis l'application ;
 - un **moteur de TP guidés** (prédiction, tableau de mesures, graphe, compte rendu) ;
 - le **suivi de classe** et le **banc partagé** (Yjs / WebRTC) ;
-- l'**export PDF** des résultats et la sauvegarde/chargement de sessions au format `.lux` ;
+- l'**export PDF** des résultats et un **format de fichier unique**, `.lux`, pour un banc, un TP, un montage, une collection ou la sauvegarde de tous ses documents (voir `docs/FORMAT_TP.md`) ;
 - une **application installable** qui s'ouvre sans connexion (PWA).
 
 ## Structure du projet

@@ -70,6 +70,12 @@ export async function serializeLux(state, meta = {}) {
   return doc
 }
 
+// Vrai si le contenu ne correspond plus à l'empreinte enregistrée.
+export async function isAltered(doc) {
+  if (!doc.meta?.hash || !canHash()) return false
+  return doc.meta.hash !== 'sha256:' + await sha256(JSON.stringify({ ...doc, meta: { ...doc.meta, hash: '' } }))
+}
+
 // ─── Validation schema ────────────────────────────────────────────
 
 function validateLux(doc) {
@@ -97,8 +103,9 @@ function migrate(doc) {
 export async function saveLux(state, meta = {}) {
   const doc  = await serializeLux(state, meta)
   const json = JSON.stringify(doc, null, 2)
-  const blob = new Blob([json], { type: 'application/json' })
-  const name = `${(doc.meta.title || 'projet').replace(/\s+/g, '_')}.lux`
+  // Type neutre : avec « application/json », Android ajoute .json au nom.
+  const blob = new Blob([json], { type: 'application/octet-stream' })
+  const name = `${(doc.meta.title || 'projet').replace(/[^\p{L}\p{N}]+/gu, '_')}.lux`
 
   // File System Access API (Chrome/Edge)
   if ('showSaveFilePicker' in window) {
